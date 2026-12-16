@@ -50,6 +50,8 @@ export function parseRib(json: string): RibSettings {
     thickness: r.thickness,
     bevel: r.bevel,
     batLocator: { ...defaultRibSettings().batLocator, ...r.batLocator },
+    // forms from before the hanging hole get it too
+    hole: r.hole ?? true,
   };
 }
 

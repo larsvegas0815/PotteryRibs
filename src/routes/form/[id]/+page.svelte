@@ -361,6 +361,13 @@
             />
             {$t('rib.batLocator')}
           </label>
+          <label class="check">
+            <input type="checkbox" checked={doc.rib.hole} onchange={(e) => edit((d) => (d.rib.hole = e.currentTarget.checked))} />
+            {$t('rib.hole')}
+          </label>
+          {#if rib.warnings.includes('noRoomForHole')}
+            <p class="warning">{$t('rib.noRoomForHole')}</p>
+          {/if}
           {#if doc.rib.batLocator.enabled}
             {@render numberRow($t('rib.batDiameter'), doc.rib.batLocator.batDiameter, 50, 600, 5, (v) => (doc!.rib.batLocator.batDiameter = v))}
           {/if}

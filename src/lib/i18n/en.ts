@@ -77,6 +77,8 @@ const en = {
   'rib.batDiameter': 'Bat diameter',
   'rib.thickness': 'Thickness',
   'rib.size': 'Rib {w} × {h} mm (wet size)',
+  'rib.hole': 'Hole to hang it up',
+  'rib.noRoomForHole': 'The rib is too low for the hole.',
   'rib.batTooSmall': 'The bat is smaller than the foot: no bat locator.',
 
   'export.stl': '3D print (STL)',

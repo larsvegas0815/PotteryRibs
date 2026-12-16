@@ -8,6 +8,7 @@ import {
   defaultProfile,
   defaultRibSettings,
   innerContour,
+  layoutLabels,
   meshVolume,
   normalizeProfile,
   outerContour,
@@ -238,10 +239,11 @@ describe('rib mesh', () => {
     Math.abs(signedArea(s.outline.map((q) => ({ r: q.x, y: q.y }))));
 
   it('extrudes a closed solid', () => {
-    const s = ribShape(defaultProfile(), ribSettings());
+    const s = ribShape(defaultProfile(), ribSettings({ hole: false }));
     const t = ribTriangles(s, 4, 'none');
     expect(isWatertight(t)).toBe(true);
     expect(meshVolume(t)).toBeCloseTo(area(s) * 4, 0);
+    expect(isWatertight(ribTriangles(ribShape(defaultProfile(), ribSettings()), 4, 'right'))).toBe(true);
   });
 
   for (const bevel of ['right', 'left'] as const) {
@@ -352,5 +354,42 @@ describe('rim and stacking', () => {
     const dy = stackOffset(p);
     expect(dy).toBeGreaterThan(5);
     expect(dy).toBeLessThan(30);
+  });
+});
+
+describe('hanging hole', () => {
+  it('is on by default and sits in the upper back corner', () => {
+    expect(defaultRibSettings().hole).toBe(true);
+    const s = ribShape(defaultProfile(), defaultRibSettings());
+    expect(s.hole).toEqual({ x: s.width - 11, y: s.height - 11, r: 4 });
+  });
+
+  it('goes through the printed rib', () => {
+    const p = defaultProfile();
+    const without = ribShape(p, { ...defaultRibSettings(), hole: false, bevel: 'none' });
+    const withHole = ribShape(p, { ...defaultRibSettings(), bevel: 'none' });
+    const v0 = meshVolume(ribTriangles(without, 4, 'none'));
+    const v1 = meshVolume(ribTriangles(withHole, 4, 'none'));
+    // a 48-gon is a little smaller than the circle
+    expect(v0 - v1).toBeCloseTo(Math.PI * 16 * 4, -1);
+    expect(v1).toBeGreaterThan(0);
+    const bevelled = meshVolume(ribTriangles(withHole, 4, 'right'));
+    expect(bevelled).toBeGreaterThan(0);
+    expect(bevelled).toBeLessThan(v1);
+  });
+
+  it('is cut in the laser file and keeps the labels below it', () => {
+    const s = ribShape(defaultProfile(), defaultRibSettings());
+    expect(ribLaserSvg(s, { labels: [] })).toContain('<circle id="hole"');
+    const labels = layoutLabels(s, ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n'], 5);
+    for (const l of labels) expect(l.y + l.size).toBeLessThanOrEqual(s.hole!.y - s.hole!.r);
+  });
+
+  it('is left out on very low ribs', () => {
+    const p = defaultProfile();
+    const flat = resizeProfile(p, 100, 20);
+    const s = ribShape(flat, defaultRibSettings());
+    expect(s.hole).toBeNull();
+    expect(s.warnings).toContain('noRoomForHole');
   });
 });

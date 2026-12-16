@@ -72,7 +72,11 @@ export function ribLaserSvg(shape: RibShape, options: LaserSvgOptions): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${fmt(W)}mm" height="${fmt(H)}mm" viewBox="0 0 ${fmt(W)} ${fmt(H)}">
   <g id="rib">
-    <path id="cut" d="${d}" fill="none" stroke="#000000" stroke-width="0.1"/>
+    <path id="cut" d="${d}" fill="none" stroke="#000000" stroke-width="0.1"/>${
+      shape.hole
+        ? `\n    <circle id="hole" cx="${tx(shape.hole.x)}" cy="${ty(shape.hole.y)}" r="${fmt(shape.hole.r)}" fill="none" stroke="#000000" stroke-width="0.1"/>`
+        : ''
+    }
     ${texts}
   </g>
 </svg>
@@ -103,7 +107,9 @@ export function layoutLabels(shape: RibShape, labels: string[], fontSize: number
       if (text.length * size * CHAR_WIDTH <= room) break;
       size -= 0.5;
     }
-    if (baseline + size > shape.height - LABEL_INSET) break;
+    // the labels stay below the hanging hole
+    const top = shape.hole ? shape.hole.y - shape.hole.r - 2 : shape.height - LABEL_INSET;
+    if (baseline + size > top) break;
     out.push({ text, x: right, y: baseline, size });
     baseline += size * 1.4;
   }

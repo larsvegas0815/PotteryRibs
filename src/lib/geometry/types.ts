@@ -49,6 +49,8 @@ export interface RibSettings {
   /** 45° bevel on the profile edge: right-handed on the top face, left-handed on the bottom face */
   bevel: RibBevel;
   batLocator: { enabled: boolean; batDiameter: number };
+  /** hole in the upper back corner, to hang the rib up */
+  hole: boolean;
 }
 
 export type GlazeFinish = 'matte' | 'satin' | 'gloss';

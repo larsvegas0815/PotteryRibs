@@ -11,10 +11,18 @@ export type Triangles = Float32Array;
  */
 export function ribTriangles(shape: RibShape, thickness: number, bevel: 'none' | 'right' | 'left'): Triangles {
   const outline = shape.outline;
-  if (bevel === 'none') return prism(outline, outline, thickness);
+  const holes = shape.hole ? [circle(shape.hole, 48)] : [];
+  if (bevel === 'none') return prism(outline, outline, thickness, holes);
   const inset = insetProfile(outline, shape.profileCount, thickness);
-  if (!inset) return prism(outline, outline, thickness);
-  return bevel === 'right' ? prism(outline, inset, thickness) : prism(inset, outline, thickness);
+  if (!inset) return prism(outline, outline, thickness, holes);
+  return bevel === 'right' ? prism(outline, inset, thickness, holes) : prism(inset, outline, thickness, holes);
+}
+
+function circle(c: { x: number; y: number; r: number }, n: number): XY[] {
+  return Array.from({ length: n }, (_, i) => ({
+    x: c.x + c.r * Math.cos((2 * Math.PI * i) / n),
+    y: c.y + c.r * Math.sin((2 * Math.PI * i) / n),
+  }));
 }
 
 /**
@@ -139,22 +147,35 @@ export function insetProfile(outline: XY[], profileCount: number, d: number): XY
 
 /**
  * Closed prism between two polygons with the same number of points: `bottom` at z = 0, `top` at
- * z = thickness. Caps are triangulated with earcut, sides as quads. Outward facing normals.
+ * z = thickness, with straight through-holes. Caps are triangulated with earcut, sides as quads.
+ * Outward facing normals.
  */
-export function prism(bottom: XY[], top: XY[], thickness: number): Triangles {
+export function prism(bottom: XY[], top: XY[], thickness: number, holes: XY[][] = []): Triangles {
   const n = bottom.length;
-  let area = 0;
-  for (let i = 0; i < n; i++) {
-    const a = bottom[i], b = bottom[(i + 1) % n];
-    area += a.x * b.y - b.x * a.y;
-  }
-  const ccw = area > 0;
+  const signed = (poly: XY[]) => {
+    let a = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i], q = poly[(i + 1) % poly.length];
+      a += p.x * q.y - q.x * p.y;
+    }
+    return a;
+  };
+  const ccw = signed(bottom) > 0;
+  // holes run the other way round than the outline, so the same quad winding points into the hole
+  holes = holes.map((h) => ((signed(h) > 0) === ccw ? h.slice().reverse() : h));
   const out: number[] = [];
   const tri = (a: number[], b: number[], c: number[]) => out.push(...a, ...b, ...c);
 
-  const cap = (poly: XY[], z: number, up: boolean) => {
+  const cap = (outline: XY[], z: number, up: boolean) => {
+    const poly = [...outline, ...holes.flat()];
+    const holeStarts: number[] = [];
+    let k0 = outline.length;
+    for (const h of holes) {
+      holeStarts.push(k0);
+      k0 += h.length;
+    }
     const flat = poly.flatMap((p) => [p.x, p.y]);
-    const idx = earcut(flat);
+    const idx = earcut(flat, holeStarts.length ? holeStarts : undefined);
     // earcut winds all triangles the same way; take the orientation from the largest one,
     // degenerate (collinear) triangles must not decide it
     let best = 0, flip = false;
@@ -174,18 +195,24 @@ export function prism(bottom: XY[], top: XY[], thickness: number): Triangles {
   };
   cap(bottom, 0, false);
   cap(top, thickness, true);
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    const b0 = [bottom[i].x, bottom[i].y, 0], b1 = [bottom[j].x, bottom[j].y, 0];
-    const t0 = [top[i].x, top[i].y, thickness], t1 = [top[j].x, top[j].y, thickness];
-    if (ccw) {
-      tri(b0, b1, t1);
-      tri(b0, t1, t0);
-    } else {
-      tri(b0, t1, b1);
-      tri(b0, t0, t1);
+  const sides = (lo: XY[], hi: XY[]) => {
+    const m = lo.length;
+    for (let i = 0; i < m; i++) {
+      const j = (i + 1) % m;
+      const b0 = [lo[i].x, lo[i].y, 0], b1 = [lo[j].x, lo[j].y, 0];
+      const t0 = [hi[i].x, hi[i].y, thickness], t1 = [hi[j].x, hi[j].y, thickness];
+      if (ccw) {
+        tri(b0, b1, t1);
+        tri(b0, t1, t0);
+      } else {
+        tri(b0, t1, b1);
+        tri(b0, t0, t1);
+      }
     }
-  }
+  };
+  sides(bottom, top);
+  for (const h of holes) sides(h, h);
+  void n;
   return new Float32Array(out);
 }
 

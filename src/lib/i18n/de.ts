@@ -80,6 +80,8 @@ const de: Messages = {
   'rib.batDiameter': 'Bat-Durchmesser',
   'rib.thickness': 'Stärke',
   'rib.size': 'Rippe {w} × {h} mm (Nassmaß)',
+  'rib.hole': 'Loch zum Aufhängen',
+  'rib.noRoomForHole': 'Die Rippe ist zu niedrig für das Loch.',
   'rib.batTooSmall': 'Der Bat ist kleiner als der Fuß: kein Bat Locator.',
 
   'export.stl': '3D-Druck (STL)',

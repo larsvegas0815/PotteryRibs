@@ -385,7 +385,8 @@
 
 <div class="layout">
   <nav>
-    <h1><Logo size={30} /><span>PotteryRibs</span></h1>
+    <!-- the name is in the window title -->
+    <h1 class="logo" aria-label="PotteryRibs"><Logo size={84} /></h1>
     <h2>{$t('collections.title')}</h2>
     <ul>
       {#each collections as c (c.id)}
@@ -561,12 +562,10 @@
     flex-direction: column;
     overflow-y: auto;
   }
-  h1 {
+  h1.logo {
     display: flex;
-    align-items: center;
-    gap: 0.55rem;
-    font-size: 1.2rem;
-    margin: 0 0.4rem 1rem;
+    justify-content: center;
+    margin: 0.4rem 0 1.4rem;
   }
   nav h2 {
     font-size: 0.75rem;

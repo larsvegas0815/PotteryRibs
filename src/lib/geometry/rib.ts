@@ -14,6 +14,11 @@ export const RIB_MARGIN = 55;
 /** material behind the bat locator step, so the tab is not too narrow */
 export const BAT_LOCATOR_MARGIN = 30;
 export const RIB_MIN_WIDTH = 70;
+/** hanging hole: diameter, and distance of its centre from the top and the back edge */
+export const HOLE_DIAMETER = 8;
+export const HOLE_INSET = 11;
+/** ribs lower than this get no hole (there would be no room for the labels) */
+export const HOLE_MIN_HEIGHT = 32;
 
 export function defaultRibSettings(): RibSettings {
   return {
@@ -21,10 +26,11 @@ export function defaultRibSettings(): RibSettings {
     thickness: 4,
     bevel: 'right',
     batLocator: { enabled: false, batDiameter: 150 },
+    hole: true,
   };
 }
 
-export type RibWarning = 'batTooSmall';
+export type RibWarning = 'batTooSmall' | 'noRoomForHole';
 
 export interface RibShape {
   /**
@@ -42,6 +48,8 @@ export interface RibShape {
   height: number;
   /** x of the bat locator step (the bat's edge), if the locator is on */
   batX: number | null;
+  /** hanging hole (centre and radius), if on and there is room */
+  hole: { x: number; y: number; r: number } | null;
   warnings: RibWarning[];
 }
 
@@ -81,6 +89,12 @@ export function ribShape(profile: Profile, settings: RibSettings, steps = 32): R
     outline.push({ x: width, y: 0 });
   }
 
+  let hole: RibShape['hole'] = null;
+  if (settings.hole) {
+    if (height >= HOLE_MIN_HEIGHT) hole = { x: width - HOLE_INSET, y: height - HOLE_INSET, r: HOLE_DIAMETER / 2 };
+    else warnings.push('noRoomForHole');
+  }
+
   const wallCubics = wallCurve(w).map((c) => c.map((q) => ({ r: q.r - base, y: q.y })) as Cubic);
   return {
     outline,
@@ -90,6 +104,7 @@ export function ribShape(profile: Profile, settings: RibSettings, steps = 32): R
     width,
     height,
     batX,
+    hole,
     warnings,
   };
 }
