@@ -264,11 +264,14 @@
         onchange={() => scheduleSave()}
         aria-label={$t('forms.name')}
       />
-      <select bind:value={form.status} onchange={() => scheduleSave()} aria-label={$t('forms.status')}>
-        {#each statuses as s (s)}
-          <option value={s}>{$t(`status.${s}`)}</option>
-        {/each}
-      </select>
+      <label class="status-label">
+        {$t('forms.status')}
+        <select bind:value={form.status} onchange={() => scheduleSave()}>
+          {#each statuses as s (s)}
+            <option value={s}>{$t(`status.${s}`)}</option>
+          {/each}
+        </select>
+      </label>
       <div class="spacer"></div>
       {#key historyTick}
         <button onclick={undo} disabled={!history?.canUndo} title={$t('editor.undo')}>↶</button>
@@ -434,6 +437,13 @@
 {/snippet}
 
 <style>
+  .status-label {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
   .page {
     display: flex;
     flex-direction: column;

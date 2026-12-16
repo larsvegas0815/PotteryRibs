@@ -8,8 +8,9 @@ const de: Messages = {
   'collections.new': 'Neue Kollektion',
   'collections.namePlaceholder': 'Name der Kollektion',
   'collections.forms': '{n} Formen',
+  'collections.label': 'Kollektion',
+  'collections.delete': 'Kollektion löschen',
   'collections.rename': 'Umbenennen',
-  'collections.delete': 'Löschen',
 
   'forms.new': 'Neue Form',
   'forms.untitled': 'Ohne Titel',
@@ -30,7 +31,6 @@ const de: Messages = {
   'save.error': 'Nicht gespeichert',
 
   'editor.canvas': 'Seitenansicht des Gefäßes',
-  'editor.hint': 'Punkte ziehen · auf die Kontur klicken fügt einen Punkt hinzu · Entf oder Doppelklick entfernt ihn',
   'editor.addPoint': 'Punkt hinzufügen',
   'editor.point': 'Punkt auf der Wand',
   'editor.pointHint': 'Ziehen formt die Wand. Doppelklick oder Entf entfernt den Punkt.',
@@ -39,6 +39,13 @@ const de: Messages = {
   'editor.foot': 'Fuß',
   'editor.footHint': 'Ziehen ändert Durchmesser und Höhe des Fußes.',
   'editor.footDim': 'Fuß Ø {d} mm, Höhe {h} mm',
+  'editor.tangent': 'Anfasser',
+  'editor.tangentHint': 'Ziehen biegt die Kurve. Mit Alt/Option bewegt sich nur dieser Anfasser (Ecke). Doppelklick macht den Punkt wieder glatt.',
+  'editor.baseDim': 'Standfläche Ø {d} mm',
+  'editor.stack': 'Stapeln zeigen',
+  'editor.stackHeight': 'Stapelhöhe {h} mm',
+  'editor.hint': 'Punkt anklicken zeigt seine Anfasser · auf die Kontur klicken fügt einen Punkt hinzu · Entf oder Doppelklick entfernt ihn',
+  'editor.status': 'Status',
   'editor.undo': 'Rückgängig',
   'editor.redo': 'Wiederholen',
   'editor.locked':

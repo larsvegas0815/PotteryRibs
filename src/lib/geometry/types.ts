@@ -7,21 +7,32 @@ export interface Pt {
   y: number;
 }
 
+/**
+ * On-curve point of the wall with its Bézier handles, given relative to the point.
+ * Missing handles come from a smooth curve through the points (older documents, import).
+ * `corner`: the two handles may point in different directions (otherwise they stay in line).
+ */
+export interface Node extends Pt {
+  hin?: Pt;
+  hout?: Pt;
+  corner?: boolean;
+}
+
 export interface Foot {
   /**
    * Upper outer edge of the foot: its radius is the foot radius, its height the foot height.
    * The foot is a trimmed ring as thick as the wall; the underside of the base inside the ring is
    * flush with this point. Height 0 means a flat base without a foot.
    */
-  junction: Pt;
+  junction: Node;
 }
 
 export interface Profile {
   version: 1;
   /** Rim: outer edge at the top of the vessel. Height and diameter of the vessel. */
-  rim: Pt;
+  rim: Node;
   /** On-curve points of the wall between the foot junction and the rim, bottom to top. */
-  wall: Pt[];
+  wall: Node[];
   foot: Foot;
   /** Wall thickness of the finished piece (fixed for now). */
   wallThickness: number;

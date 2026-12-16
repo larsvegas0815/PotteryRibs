@@ -17,6 +17,11 @@ import {
   ribShape,
   ribTriangles,
   signedArea,
+  splitWall,
+  stackOffset,
+  wallPolyline,
+  withHandles,
+  type Pt,
   toBinaryStl,
   wetFactor,
   type Profile,
@@ -196,7 +201,7 @@ describe('rib', () => {
     const s = ribShape(p, ribSettings());
     const maxX = Math.max(...s.outline.slice(0, s.profileCount).map((q) => q.x));
     expect(maxX).toBeGreaterThan((p.rim.r - p.foot.junction.r) * wetFactor(p));
-    expect(s.width).toBeGreaterThanOrEqual(maxX + 40);
+    expect(s.width).toBeGreaterThanOrEqual(maxX + 55);
   });
 
   it('places the bat locator at the bat edge and keeps material behind it', () => {
@@ -204,7 +209,7 @@ describe('rib', () => {
     const s = ribShape(p, ribSettings({ batLocator: { enabled: true, batDiameter: 300 } }));
     const batX = 150 - p.foot.junction.r * wetFactor(p);
     expect(s.batX).toBeCloseTo(batX);
-    expect(s.width).toBeGreaterThanOrEqual(batX + 15);
+    expect(s.width).toBeGreaterThanOrEqual(batX + 30);
     expect(s.outline.at(-1)).toEqual({ x: s.batX, y: 0 });
     expect(s.outline.at(-2)).toEqual({ x: s.batX, y: -6 });
   });
@@ -224,7 +229,7 @@ describe('rib', () => {
   it('leaves room to hold the rib behind the widest point', () => {
     const s = ribShape(defaultProfile(), ribSettings());
     const maxX = Math.max(...s.outline.slice(0, s.profileCount).map((q) => q.x));
-    expect(s.width).toBeGreaterThanOrEqual(Math.max(60, maxX + 40));
+    expect(s.width).toBeGreaterThanOrEqual(Math.max(70, maxX + 55));
   });
 });
 
@@ -277,5 +282,75 @@ describe('export', () => {
     // the path starts at the bottom of the profile edge and is closed
     expect(svg).toMatch(/d="M 5 [\d.]+ L 5 [\d.]+ C /);
     expect(svg).toMatch(/ Z"/);
+  });
+});
+
+describe('bezier handles', () => {
+  const close = (a: Pt[], b: Pt[]) => a.every((q, i) => Math.hypot(q.r - b[i].r, q.y - b[i].y) < 1e-9);
+
+  it('keeps the curve when the handles are made explicit', () => {
+    const p = defaultProfile();
+    p.wall.push({ r: 46, y: 80 });
+    const q = withHandles(normalizeProfile(p));
+    expect(q.wall.every((w) => w.hin && w.hout)).toBe(true);
+    expect(q.foot.junction.hout).toBeDefined();
+    expect(q.rim.hin).toBeDefined();
+    expect(close(wallPolyline(q), wallPolyline(normalizeProfile(p)))).toBe(true);
+  });
+
+  it('splits the curve without changing its shape', () => {
+    const p = withHandles(defaultProfile());
+    const { profile, index } = splitWall(p, 1, 0.4);
+    expect(profile.wall.length).toBe(p.wall.length + 1);
+    expect(index).toBe(1);
+    const before = wallPolyline(p, 200);
+    for (const q of wallPolyline(profile, 20)) {
+      const d = Math.min(...before.map((b) => Math.hypot(b.r - q.r, b.y - q.y)));
+      expect(d).toBeLessThan(0.05);
+    }
+  });
+
+  it('scales the handles with the vessel', () => {
+    const p = withHandles(defaultProfile());
+    const q = resizeProfile(p, p.rim.r * 2, p.rim.y);
+    expect(q.wall[0].hout!.r).toBeCloseTo(p.wall[0].hout!.r * 2, 9);
+    expect(q.wall[0].hout!.y).toBeCloseTo(p.wall[0].hout!.y, 9);
+  });
+});
+
+describe('rim and stacking', () => {
+  it('rounds the rim and keeps its height', () => {
+    const p = defaultProfile();
+    const sec = crossSection(p);
+    expect(Math.max(...sec.map((q) => q.y))).toBeCloseTo(p.rim.y, 1);
+    // no corner left at the outer rim point
+    expect(sec.some((q) => q.r === p.rim.r && q.y === p.rim.y)).toBe(false);
+  });
+
+  it('stacks straight cylinders on their rims', () => {
+    const R = 40, H = 80;
+    const p: Profile = {
+      version: 1,
+      rim: { r: R, y: H },
+      wall: [],
+      foot: { junction: { r: R, y: 0 } },
+      wallThickness: 5,
+      shrinkage: 10,
+    };
+    expect(stackOffset(p)).toBeCloseTo(H, 0);
+  });
+
+  it('lets conical bowls sink into each other', () => {
+    const p: Profile = {
+      version: 1,
+      rim: { r: 80, y: 60 },
+      wall: [],
+      foot: { junction: { r: 30, y: 0 } },
+      wallThickness: 5,
+      shrinkage: 10,
+    };
+    const dy = stackOffset(p);
+    expect(dy).toBeGreaterThan(5);
+    expect(dy).toBeLessThan(30);
   });
 });

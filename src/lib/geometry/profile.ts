@@ -1,5 +1,5 @@
-import type { Foot, Profile, Pt } from './types';
-import { catmullRom, sampleCubics, type Cubic } from './spline';
+import type { Foot, Node, Profile, Pt } from './types';
+import { catmullRom, cubicAt, sampleCubics, type Cubic } from './spline';
 import { dedupe } from './polygon';
 
 /** A medium mug with a trimmed foot. */
@@ -20,11 +20,11 @@ export function wetFactor(profile: Profile): number {
 
 /** Brings a profile into a consistent state: everything inside the vessel's bounds, rings inside each other. */
 export function normalizeProfile(p: Profile): Profile {
-  const rim = { r: Math.max(5, p.rim.r), y: Math.max(5, p.rim.y) };
+  const rim = node(p.rim, Math.max(5, p.rim.r), Math.max(5, p.rim.y));
   const jy = clamp(p.foot.junction.y, 0, rim.y - 1);
-  const foot: Foot = { junction: { r: Math.max(3, p.foot.junction.r), y: jy } };
+  const foot: Foot = { junction: node(p.foot.junction, Math.max(3, p.foot.junction.r), jy) };
   const wall = p.wall
-    .map((w) => ({ r: Math.max(0.5, w.r), y: w.y }))
+    .map((w) => node(w, Math.max(0.5, w.r), w.y))
     .filter((w) => w.y > jy && w.y < rim.y)
     .sort((a, b) => a.y - b.y);
   return {
@@ -37,9 +37,26 @@ export function normalizeProfile(p: Profile): Profile {
   };
 }
 
+/** Copy of a node at a new position, with its handles. */
+function node(src: Node, r: number, y: number): Node {
+  const n: Node = { r, y };
+  if (src.hin) n.hin = { r: src.hin.r, y: src.hin.y };
+  if (src.hout) n.hout = { r: src.hout.r, y: src.hout.y };
+  if (src.corner) n.corner = true;
+  return n;
+}
+
+/** Scales a node and its handles by fr horizontally and fy vertically. */
+function scaleNode(q: Node, fr: number, fy: number): Node {
+  const n = node(q, q.r * fr, q.y * fy);
+  if (n.hin) n.hin = { r: n.hin.r * fr, y: n.hin.y * fy };
+  if (n.hout) n.hout = { r: n.hout.r * fr, y: n.hout.y * fy };
+  return n;
+}
+
 /** Scales all lengths (used for the wet size). */
 export function scaleProfile(p: Profile, f: number): Profile {
-  const s = (q: Pt): Pt => ({ r: q.r * f, y: q.y * f });
+  const s = (q: Node): Node => scaleNode(q, f, f);
   return {
     ...p,
     rim: s(p.rim),
@@ -62,15 +79,78 @@ export function resizeProfile(p: Profile, rimRadius: number, height: number): Pr
   const fr = rimRadius / p.rim.r, fy = height / p.rim.y;
   return normalizeProfile({
     ...p,
-    rim: { r: rimRadius, y: height },
-    wall: p.wall.map((w) => ({ r: w.r * fr, y: w.y * fy })),
-    foot: { junction: { r: p.foot.junction.r * fr, y: p.foot.junction.y * fy } },
+    rim: scaleNode(p.rim, fr, fy),
+    wall: p.wall.map((w) => scaleNode(w, fr, fy)),
+    foot: { junction: scaleNode(p.foot.junction, fr, fy) },
   });
 }
 
-/** The wall as cubic Bézier segments from the foot junction up to the rim. */
+/** The on-curve points of the wall: foot junction, wall points, rim. */
+export function wallNodes(p: Profile): Node[] {
+  return [p.foot.junction, ...p.wall, p.rim];
+}
+
+const add = (a: Pt, b: Pt): Pt => ({ r: a.r + b.r, y: a.y + b.y });
+const sub = (a: Pt, b: Pt): Pt => ({ r: a.r - b.r, y: a.y - b.y });
+
+/**
+ * The wall as cubic Bézier segments from the foot junction up to the rim. Handles that a node does
+ * not have come from a smooth curve through the points.
+ */
 export function wallCurve(p: Profile): Cubic[] {
-  return catmullRom([p.foot.junction, ...p.wall, p.rim]);
+  const ns = wallNodes(p);
+  return catmullRom(ns).map(([a, c1, c2, b], i): Cubic => {
+    const A = ns[i], B = ns[i + 1];
+    return [a, A.hout ? add(A, A.hout) : c1, B.hin ? add(B, B.hin) : c2, b];
+  });
+}
+
+/** The profile with every handle set explicitly (same curve), so that editing one point keeps the rest. */
+export function withHandles(p: Profile): Profile {
+  const curve = wallCurve(p);
+  const ns = wallNodes(p).map((n) => node(n, n.r, n.y));
+  curve.forEach(([a, c1, c2, b], i) => {
+    ns[i].hout = sub(c1, a);
+    ns[i + 1].hin = sub(c2, b);
+  });
+  delete ns[0].hin;
+  delete ns[ns.length - 1].hout;
+  return { ...p, foot: { junction: ns[0] }, wall: ns.slice(1, -1), rim: ns[ns.length - 1] };
+}
+
+/** Closest place on the wall curve to `q`: segment index, curve parameter, distance. */
+export function nearestOnWall(p: Profile, q: Pt): { seg: number; t: number; d: number } {
+  let best = { seg: 0, t: 0, d: Infinity };
+  wallCurve(p).forEach((c, seg) => {
+    for (let k = 0; k <= 64; k++) {
+      const pt = cubicAt(c, k / 64);
+      const d = Math.hypot(pt.r - q.r, pt.y - q.y);
+      if (d < best.d) best = { seg, t: k / 64, d };
+    }
+  });
+  return best;
+}
+
+/**
+ * Inserts a wall point on the curve at segment `seg`, parameter `t`, without changing the shape
+ * (de Casteljau split). Returns the new profile and the index of the new point in `wall`.
+ */
+export function splitWall(p: Profile, seg: number, t: number): { profile: Profile; index: number } {
+  const q = withHandles(p);
+  const [a, c1, c2, b] = wallCurve(q)[seg];
+  const l = (u: Pt, v: Pt) => ({ r: u.r + (v.r - u.r) * t, y: u.y + (v.y - u.y) * t });
+  const ab = l(a, c1), bc = l(c1, c2), cd = l(c2, b);
+  const abc = l(ab, bc), bcd = l(bc, cd);
+  const m = l(abc, bcd);
+  const ns = wallNodes(q);
+  ns[seg].hout = sub(ab, a);
+  ns[seg + 1].hin = sub(cd, b);
+  const mid: Node = { r: m.r, y: m.y, hin: sub(abc, m), hout: sub(bcd, m) };
+  ns.splice(seg + 1, 0, mid);
+  return {
+    profile: { ...q, foot: { junction: ns[0] }, wall: ns.slice(1, -1), rim: ns[ns.length - 1] },
+    index: seg,
+  };
 }
 
 /** The wall as a polyline from the foot junction up to the rim. */

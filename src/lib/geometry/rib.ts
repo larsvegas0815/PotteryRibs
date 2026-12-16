@@ -10,10 +10,10 @@ export interface XY {
 
 export const BAT_LOCATOR_DEPTH = 6;
 /** material between the widest point of the profile and the rib's back edge: room to hold the rib */
-export const RIB_MARGIN = 40;
-/** material behind the bat locator step */
-export const BAT_LOCATOR_MARGIN = 15;
-export const RIB_MIN_WIDTH = 60;
+export const RIB_MARGIN = 55;
+/** material behind the bat locator step, so the tab is not too narrow */
+export const BAT_LOCATOR_MARGIN = 30;
+export const RIB_MIN_WIDTH = 70;
 
 export function defaultRibSettings(): RibSettings {
   return {

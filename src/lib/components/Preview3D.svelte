@@ -4,7 +4,7 @@
   import * as THREE from 'three';
   import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
   import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-  import { innerContour, undersidePolyline, wallPolyline, type Glaze, type Profile, type Pt } from '$lib/geometry';
+  import { innerContour, roundRim, undersidePolyline, wallPolyline, type Glaze, type Profile, type Pt } from '$lib/geometry';
 
   interface Props {
     profile: Profile;
@@ -53,10 +53,11 @@
 
     const underside = undersidePolyline(p);
     const wall = wallPolyline(p, 32);
-    const inner = innerContour(p, 32).slice().reverse(); // rim → floor → axis
+    const rounded = roundRim(wall, innerContour(p, 32));
+    const inner = rounded.inner.slice().reverse(); // rim → floor → axis
     // the foot stays unglazed (it is waxed), the glaze starts at the foot junction
     vessel.add(lathe(underside, clayMaterial));
-    vessel.add(lathe([...wall, inner[0]], glazeMaterial));
+    vessel.add(lathe([...rounded.outer, ...rounded.arc, inner[0]], glazeMaterial));
     vessel.add(lathe(inner, g.inside ? glazeMaterial : clayMaterial));
 
     glazeMaterial.color.set(g.color);

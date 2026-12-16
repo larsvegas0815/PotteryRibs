@@ -4,10 +4,16 @@
   import { onMount } from 'svelte';
   import {
     crossSection,
+    nearestOnWall,
     normalizeProfile,
     outerContour,
     resizeProfile,
+    splitWall,
+    stackOffset,
+    wallNodes,
     wallPolyline,
+    withHandles,
+    type Node,
     type Profile,
     type Pt,
   } from '$lib/geometry';
@@ -27,13 +33,16 @@
   type Target =
     | { kind: 'rim' }
     | { kind: 'wall'; i: number }
-    | { kind: 'junction' };
+    | { kind: 'junction' }
+    | { kind: 'handle'; k: number; side: 'in' | 'out' };
 
   let svg: SVGSVGElement;
   let container: HTMLDivElement;
   let box = $state({ w: 800, h: 600 });
   let drag = $state<{ target: Target; start: Profile } | null>(null);
+  /** selected on-curve point, index into wallNodes (0 = foot junction, last = rim): its handles are shown */
   let selected = $state<number | null>(null);
+  let showStack = $state(false);
   let editing = $state<{ what: 'height' | 'diameter'; value: string; x: number; y: number } | null>(null);
 
   // ---- view box: fitted to the vessel, frozen while dragging so the view does not jump ----
@@ -44,8 +53,10 @@
     const h = Math.max(p.rim.y, 20);
     // room to drag the vessel bigger, and for the dimension lines
     const halfW = maxR * 1.25 + 28;
-    const top = h * 1.15 + 24;
-    const bottom = 22;
+    // with the stacking view, part of the copies above and below
+    const extra = showStack ? Math.min(stackOffset(p), h) * 0.6 : 0;
+    const top = h * 1.15 + 24 + extra;
+    const bottom = 22 + extra;
     return { x: -halfW, y: -top, w: 2 * halfW, h: top + bottom };
   }
   let frozenView = $state<ReturnType<typeof fit> | null>(null);
@@ -76,6 +87,8 @@
     { r: 0, y: profile.rim.y },
   ]);
   const maxR = $derived(Math.max(...wall.map((q) => q.r), profile.foot.junction.r));
+  const nodes = $derived(wallNodes(profile));
+  const stackDy = $derived(showStack ? stackOffset(profile) : 0);
 
   const pathOf = (pts: Pt[], mirror = false, close = true) =>
     pts.map((q, i) => `${i ? 'L' : 'M'}${(mirror ? -q.r : q.r).toFixed(2)} ${(-q.y).toFixed(2)}`).join(' ') +
@@ -99,8 +112,9 @@
     svg.setPointerCapture(e.pointerId);
     frozenView = view;
     drag = { target, start: structuredClone($state.snapshot(profile)) as Profile };
-    if (target.kind === 'wall') selected = target.i;
-    else selected = null;
+    if (target.kind === 'wall') selected = target.i + 1;
+    else if (target.kind === 'junction') selected = 0;
+    else if (target.kind === 'rim') selected = profile.wall.length + 1;
   }
 
   function onMove(e: PointerEvent) {
@@ -115,7 +129,7 @@
         if (e.altKey) {
           // only the rim point; the rest of the wall stays
           const lastWallY = p.wall.length ? p.wall[p.wall.length - 1].y : f.junction.y;
-          p.rim = { r: Math.max(5, r), y: Math.max(lastWallY + 1, y) };
+          p.rim = { ...p.rim, r: Math.max(5, r), y: Math.max(lastWallY + 1, y) };
           onchange(normalizeProfile(p));
         } else {
           onchange(resizeProfile(drag.start, Math.max(5, r), Math.max(10, y)));
@@ -126,13 +140,24 @@
         const i = drag.target.i;
         const below = i > 0 ? p.wall[i - 1].y : f.junction.y;
         const above = i < p.wall.length - 1 ? p.wall[i + 1].y : p.rim.y;
-        p.wall[i] = { r: Math.max(1, r), y: Math.min(above - 0.5, Math.max(below + 0.5, y)) };
+        p.wall[i] = { ...p.wall[i], r: Math.max(1, r), y: Math.min(above - 0.5, Math.max(below + 0.5, y)) };
+        break;
+      }
+      case 'handle': {
+        const { k, side } = drag.target;
+        const n = wallNodes(p)[k];
+        const h = { r: pos.r - n.r, y: pos.y - n.y };
+        const key = side === 'in' ? 'hin' : 'hout';
+        const other = side === 'in' ? 'hout' : 'hin';
+        n[key] = h;
+        if (e.altKey) n.corner = true;
+        else if (!n.corner) alignOpposite(n, key, other);
         break;
       }
       case 'junction': {
         // foot diameter and height
         const firstY = p.wall.length ? p.wall[0].y : p.rim.y;
-        f.junction = { r: Math.max(3, r), y: Math.min(firstY - 0.5, y) };
+        f.junction = { ...f.junction, r: Math.max(3, r), y: Math.min(firstY - 0.5, y) };
         break;
       }
     }
@@ -147,22 +172,35 @@
     oncommit();
   }
 
-  /** Click on the wall: new point there. */
+  /** Turns the other handle so both stay in line (smooth point); it keeps its length. */
+  function alignOpposite(n: Node, key: 'hin' | 'hout', other: 'hin' | 'hout') {
+    const h = n[key], o = n[other];
+    const len = h && Math.hypot(h.r, h.y);
+    if (!h || !o || !len) return;
+    const ol = Math.hypot(o.r, o.y);
+    n[other] = { r: (-h.r / len) * ol, y: (-h.y / len) * ol };
+  }
+
+  /** Double-click on a handle: the point becomes smooth again. */
+  function smoothNode(k: number, side: 'in' | 'out') {
+    if (readonly) return;
+    const p = structuredClone($state.snapshot(profile)) as Profile;
+    const n = wallNodes(p)[k];
+    delete n.corner;
+    alignOpposite(n, side === 'in' ? 'hin' : 'hout', side === 'in' ? 'hout' : 'hin');
+    onchange(normalizeProfile(p));
+    oncommit();
+  }
+
+  /** Click on the wall: new point there, on the curve, without changing the shape. */
   function addPoint(e: MouseEvent) {
     if (readonly) return;
     const pos = toMm(e);
-    let best = wall[0], bd = Infinity;
-    for (const q of wall) {
-      const d = Math.hypot(q.r - pos.r, q.y - pos.y);
-      if (d < bd) [best, bd] = [q, d];
-    }
-    const p = structuredClone($state.snapshot(profile)) as Profile;
-    const np = { r: snap(best.r), y: snap(best.y) };
-    if (np.y <= p.foot.junction.y + 0.5 || np.y >= p.rim.y - 0.5) return;
-    if (p.wall.some((w) => Math.abs(w.y - np.y) < 1)) return;
-    p.wall.push(np);
-    const n = normalizeProfile(p);
-    selected = n.wall.findIndex((w) => w.y === np.y);
+    const p = withHandles(structuredClone($state.snapshot(profile)) as Profile);
+    const near = nearestOnWall(p, pos);
+    if (near.t < 0.02 || near.t > 0.98) return; // on an existing point
+    const { profile: n, index } = splitWall(p, near.seg, near.t);
+    selected = index + 1;
     onchange(n);
     oncommit();
   }
@@ -182,7 +220,8 @@
     if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return;
     if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
-      removePoint(selected);
+      // only wall points can go, not the foot or the rim
+      if (selected > 0 && selected <= profile.wall.length) removePoint(selected - 1);
     } else if (e.key === 'Escape') {
       selected = null;
     }
@@ -257,6 +296,16 @@
       stroke-dasharray="{6 * mmPerPx} {4 * mmPerPx}"
     />
 
+    {#if showStack && stackDy > 0}
+      <!-- stacking: the same piece above and below, pale and dashed -->
+      {#each [stackDy, -stackDy] as dy (dy)}
+        <g transform="translate(0 {-dy})" class="stack-copy" stroke-width={1.2 * mmPerPx} stroke-dasharray="{4 * mmPerPx} {3 * mmPerPx}">
+          <path d={pathOf(section, true)} />
+          <path d={pathOf(section)} />
+        </g>
+      {/each}
+    {/if}
+
     <!-- left: silhouette, right: cross-section -->
     <path d={pathOf(silhouette, true)} fill="var(--clay-side)" stroke="var(--clay-line)" stroke-width={1.5 * mmPerPx} />
     <path d={pathOf(section)} fill="var(--clay-cut)" stroke="var(--clay-line)" stroke-width={1.5 * mmPerPx} />
@@ -284,11 +333,10 @@
       <line x1={dimX - 3} x2={dimX + 3} y1="0" y2="0" />
       <line x1={dimX - 3} x2={dimX + 3} y1={-profile.rim.y} y2={-profile.rim.y} />
       <line x1={-profile.rim.r} x2={profile.rim.r} y1={-dimY} y2={-dimY} />
-      {#if profile.foot.junction.y > 0}
+      <!-- foot -->
         <line x1={-profile.foot.junction.r} x2={profile.foot.junction.r} y1={footDimY} y2={footDimY} />
         <line x1={-profile.foot.junction.r} x2={-profile.foot.junction.r} y1={footDimY - 3} y2={footDimY + 3} />
         <line x1={profile.foot.junction.r} x2={profile.foot.junction.r} y1={footDimY - 3} y2={footDimY + 3} />
-      {/if}
       <line x1={-profile.rim.r} x2={-profile.rim.r} y1={-dimY - 3} y2={-dimY + 3} />
       <line x1={profile.rim.r} x2={profile.rim.r} y1={-dimY - 3} y2={-dimY + 3} />
       <line x1={-profile.rim.r} x2={-profile.rim.r} y1={-dimY + 3} y2={-profile.rim.y} stroke-dasharray="{2 * mmPerPx}" />
@@ -319,21 +367,46 @@
       tabindex="0"
       onkeydown={(e) => e.key === 'Enter' && startEdit('diameter', { r: 0, y: dimY + 3 })}
     >Ø {fmtNum(profile.rim.r * 2, 1)} mm</text>
-    {#if profile.foot.junction.y > 0}
-      <text class="dim-label" x="0" y={footDimY + fontSize * 1.2} font-size={fontSize * 0.9} text-anchor="middle">
-        {$t('editor.footDim', { d: fmtNum(profile.foot.junction.r * 2, 1), h: fmtNum(profile.foot.junction.y, 1) })}
+    <text class="dim-label" x="0" y={footDimY + fontSize * 1.2} font-size={fontSize * 0.9} text-anchor="middle">
+      {profile.foot.junction.y > 0
+        ? $t('editor.footDim', { d: fmtNum(profile.foot.junction.r * 2, 1), h: fmtNum(profile.foot.junction.y, 1) })
+        : $t('editor.baseDim', { d: fmtNum(profile.foot.junction.r * 2, 1) })}
+    </text>
+    {#if showStack && stackDy > 0}
+      <text class="dim-label" x={profile.rim.r + 4} y={-profile.rim.y - stackDy / 2} font-size={fontSize * 0.9}>
+        {$t('editor.stackHeight', { h: fmtNum(stackDy, 1) })}
       </text>
     {/if}
 
     {#if !readonly}
-      <!-- wall -->
       <g class="handles">
+        {#if selected !== null && nodes[selected]}
+          {@const n = nodes[selected]}
+          {#each [['in', n.hin], ['out', n.hout]] as const as [side, h] (side)}
+            {#if h}
+              <line class="tangent" x1={n.r} y1={-n.y} x2={n.r + h.r} y2={-n.y - h.y} />
+              <circle
+                cx={n.r + h.r}
+                cy={-n.y - h.y}
+                r={handleR * 0.6}
+                class="handle tangent-end"
+                class:corner={n.corner}
+                onpointerdown={(e) => startDrag(e, { kind: 'handle', k: selected!, side })}
+                ondblclick={() => smoothNode(selected!, side)}
+                role="button"
+                tabindex="-1"
+                aria-label={$t('editor.tangent')}
+              ><title>{$t('editor.tangentHint')}</title></circle>
+            {/if}
+          {/each}
+        {/if}
         <rect
           x={profile.foot.junction.r - handleR * 0.85}
           y={-profile.foot.junction.y - handleR * 0.85}
           width={handleR * 1.7}
           height={handleR * 1.7}
           class="handle junction"
+          class:selected={selected === 0}
           onpointerdown={(e) => startDrag(e, { kind: 'junction' })}
           role="button"
           tabindex="-1"
@@ -345,7 +418,7 @@
             cy={-w.y}
             r={handleR}
             class="handle point"
-            class:selected={selected === i}
+            class:selected={selected === i + 1}
             onpointerdown={(e) => startDrag(e, { kind: 'wall', i })}
             ondblclick={() => removePoint(i)}
             role="button"
@@ -358,6 +431,7 @@
           cy={-profile.rim.y}
           r={handleR * 1.25}
           class="handle rim"
+          class:selected={selected === profile.wall.length + 1}
           onpointerdown={(e) => startDrag(e, { kind: 'rim' })}
           role="button"
           tabindex="-1"
@@ -366,6 +440,11 @@
       </g>
     {/if}
   </svg>
+
+  <label class="stack-toggle">
+    <input type="checkbox" bind:checked={showStack} />
+    {$t('editor.stack')}
+  </label>
 
   {#if editing}
     <input
@@ -409,6 +488,32 @@
     display: block;
     touch-action: none;
     user-select: none;
+  }
+  .stack-copy {
+    fill: none;
+    stroke: var(--clay-line);
+    opacity: 0.35;
+  }
+  .tangent {
+    stroke: var(--handle-line);
+    stroke-width: 1px;
+    vector-effect: non-scaling-stroke;
+  }
+  .tangent-end.corner {
+    fill: var(--handle-line);
+  }
+  .stack-toggle {
+    position: absolute;
+    top: 0.6rem;
+    left: 0.8rem;
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.85rem;
+    color: var(--dim);
+    background: rgb(255 255 255 / 0.7);
+    padding: 0.2rem 0.5rem;
+    border-radius: 6px;
   }
   .wall-hit {
     cursor: copy;

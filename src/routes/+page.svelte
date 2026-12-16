@@ -452,12 +452,21 @@
     {#if error}<p class="error">{$t('common.error', { message: error })}</p>{/if}
 
     {#if selected}
-      <header>
-        <h2>{selected.name}</h2>
-        <input class="filter" type="search" bind:value={filter} placeholder={$t('forms.filter')} />
+      <!-- the collection itself, apart from the forms below it -->
+      <section class="banner">
+        <div class="banner-title">
+          <span class="kicker">{$t('collections.label')}</span>
+          <h2>{selected.name}</h2>
+          <span class="muted small">{$t('collections.forms', { n: forms.length })}</span>
+        </div>
         <div class="spacer"></div>
         <button onclick={() => (renaming = { id: selected.id, name: selected.name })}>{$t('collections.rename')}</button>
-        <button onclick={() => deleteCollection(selected)}>{$t('collections.delete')}</button>
+        <button class="danger" onclick={() => deleteCollection(selected)}>{$t('collections.delete')}</button>
+      </section>
+
+      <header>
+        <input class="filter" type="search" bind:value={filter} placeholder={$t('forms.filter')} />
+        <div class="spacer"></div>
         <button class="primary" onclick={newForm}>+ {$t('forms.new')}</button>
       </header>
 
@@ -636,8 +645,30 @@
     gap: 0.5rem;
     margin-bottom: 0.6rem;
   }
-  header h2 {
-    margin: 0 0.75rem 0 0;
+  .banner {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 0.9rem 1.1rem;
+    margin-bottom: 1.6rem;
+  }
+  .banner-title {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+  }
+  .banner h2 {
+    margin: 0;
+    font-size: 1.35rem;
+  }
+  .kicker {
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
   }
   .filter {
     width: 14rem;

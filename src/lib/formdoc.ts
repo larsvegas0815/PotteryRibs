@@ -4,6 +4,7 @@ import {
   defaultProfile,
   defaultRibSettings,
   normalizeProfile,
+  withHandles,
   type Glaze,
   type Profile,
   type RibSettings,
@@ -37,7 +38,8 @@ function parse<T>(json: string, fallback: () => T): T {
 
 export function parseProfile(json: string): Profile {
   const p = parse(json, defaultProfile);
-  return normalizeProfile({ ...p, foot: { ...defaultProfile().foot, ...p.foot } });
+  // every point gets its Bézier handles (taken from the smooth curve if the document has none)
+  return withHandles(normalizeProfile({ ...p, foot: { ...defaultProfile().foot, ...p.foot } }));
 }
 
 export function parseRib(json: string): RibSettings {

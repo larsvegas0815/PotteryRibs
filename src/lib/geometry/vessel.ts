@@ -52,11 +52,76 @@ export function innerContour(p: Profile, steps = 32): Pt[] {
   return innerContourWith(p, () => p.wallThickness, floorHeight(p), steps);
 }
 
-/** Closed cross-section (right half) of the finished piece, for the lathe mesh of the 3D preview. */
+/**
+ * Rounds the top of the wall: both walls are shortened by half the wall thickness (measured along
+ * them) and joined by a half round that ends at the rim height. `outer` and `inner` run upwards and
+ * end at the rim. Returns the shortened walls and the arc from the outer to the inner wall.
+ */
+export function roundRim(outer: Pt[], inner: Pt[], steps = 12): { outer: Pt[]; arc: Pt[]; inner: Pt[] } {
+  const O = outer[outer.length - 1], I = inner[inner.length - 1];
+  const w = Math.hypot(O.r - I.r, O.y - I.y);
+  if (outer.length < 2 || inner.length < 2 || w < 0.5) return { outer, arc: [], inner };
+  const b = w / 2;
+  const o = cutFromEnd(outer, b), i = cutFromEnd(inner, b);
+  // a cubic with handles along the walls: 4/3 of the radius makes it close to a half circle
+  const k = (4 / 3) * b;
+  const A = o.end, B = i.end;
+  const c1 = { r: A.r + o.dir.r * k, y: A.y + o.dir.y * k };
+  const c2 = { r: B.r + i.dir.r * k, y: B.y + i.dir.y * k };
+  const arc: Pt[] = [];
+  for (let s = 1; s < steps; s++) {
+    const t = s / steps, u = 1 - t;
+    const w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t;
+    arc.push({ r: w0 * A.r + w1 * c1.r + w2 * c2.r + w3 * B.r, y: w0 * A.y + w1 * c1.y + w2 * c2.y + w3 * B.y });
+  }
+  return { outer: o.pts, arc, inner: i.pts };
+}
+
+/** The polyline without its last `len` mm, and the unit direction of travel where it now ends. */
+function cutFromEnd(pts: Pt[], len: number): { pts: Pt[]; end: Pt; dir: Pt } {
+  let left = len;
+  for (let j = pts.length - 1; j > 0; j--) {
+    const a = pts[j - 1], b = pts[j];
+    const d = Math.hypot(b.r - a.r, b.y - a.y);
+    if (d >= left && d > 1e-9) {
+      const end = lerp(b, a, left / d);
+      return { pts: [...pts.slice(0, j), end], end, dir: { r: (b.r - a.r) / d, y: (b.y - a.y) / d } };
+    }
+    left -= d;
+  }
+  const a = pts[0], b = pts[1];
+  const d = Math.hypot(b.r - a.r, b.y - a.y) || 1;
+  return { pts: [a], end: a, dir: { r: (b.r - a.r) / d, y: (b.y - a.y) / d } };
+}
+
+/** Closed cross-section (right half) of the finished piece, with the rounded rim. */
 export function crossSection(p: Profile, steps = 32): Pt[] {
-  const outer = outerContour(p, steps);
-  const inner = innerContour(p, steps);
-  return [...outer, ...inner.slice().reverse()];
+  const r = roundRim(outerContour(p, steps), innerContour(p, steps));
+  return [...r.outer, ...r.arc, ...r.inner.slice().reverse()];
+}
+
+/**
+ * How far a second, identical piece set on top sits above the first (stacking). The upper piece
+ * slides down along the axis until it touches: at every radius its lowest material must stay above
+ * the highest material of the lower piece. Equals the height for straight cylinders.
+ */
+export function stackOffset(p: Profile, samples = 300): number {
+  const sec = crossSection(p, 24);
+  const maxR = Math.max(...sec.map((q) => q.r));
+  let dy = 0;
+  for (let k = 0; k < samples; k++) {
+    const r = (maxR * (k + 0.5)) / samples;
+    let lo = Infinity, hi = -Infinity;
+    for (let j = 0; j < sec.length; j++) {
+      const a = sec[j], b = sec[(j + 1) % sec.length];
+      if ((a.r - r) * (b.r - r) > 0 || a.r === b.r) continue;
+      const y = a.y + ((b.y - a.y) * (r - a.r)) / (b.r - a.r);
+      lo = Math.min(lo, y);
+      hi = Math.max(hi, y);
+    }
+    if (hi > lo) dy = Math.max(dy, hi - lo);
+  }
+  return dy;
 }
 
 /** Capacity of the finished piece filled to the rim, in ml. */
