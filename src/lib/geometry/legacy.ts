@@ -79,7 +79,7 @@ export function convertLegacyForm(f: LegacyForm): ConvertedForm {
     wall: [],
     // the old foot height and diameter become the trimmed foot
     foot: { junction: { r: footR, y: f.footHeight } },
-    wallThickness: 5,
+    wallThickness: 4,
     shrinkage: f.shrinkage,
   };
 

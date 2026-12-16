@@ -9,7 +9,7 @@ export function defaultProfile(): Profile {
     rim: { r: 42, y: 100 },
     wall: [{ r: 44, y: 55 }],
     foot: { junction: { r: 36, y: 6 } },
-    wallThickness: 5,
+    wallThickness: 4,
     shrinkage: 15,
   };
 }

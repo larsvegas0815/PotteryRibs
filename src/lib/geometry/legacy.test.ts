@@ -44,7 +44,7 @@ describe('legacy conversion', () => {
     expect(profile.shrinkage).toBe(15);
     expect(outerContour(profile).slice(0, 2)).toEqual([
       { r: 0, y: 5 },
-      { r: 20, y: 5 },
+      { r: 21, y: 5 },
     ]);
   });
 
