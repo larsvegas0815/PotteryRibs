@@ -2,20 +2,13 @@ import type { Foot, Profile, Pt } from './types';
 import { catmullRom, sampleCubics, type Cubic } from './spline';
 import { dedupe } from './polygon';
 
-export const MIN_RING_WIDTH = 2;
-
-/** A medium mug with a trimmed foot ring. */
+/** A medium mug with a trimmed foot. */
 export function defaultProfile(): Profile {
   return {
     version: 1,
     rim: { r: 42, y: 100 },
     wall: [{ r: 44, y: 55 }],
-    foot: {
-      junction: { r: 38, y: 8 },
-      ring: { outerRadius: 36, innerRadius: 30 },
-      recess: 3,
-      innerRing: null,
-    },
+    foot: { junction: { r: 36, y: 6 } },
     wallThickness: 5,
     shrinkage: 15,
   };
@@ -29,21 +22,7 @@ export function wetFactor(profile: Profile): number {
 export function normalizeProfile(p: Profile): Profile {
   const rim = { r: Math.max(5, p.rim.r), y: Math.max(5, p.rim.y) };
   const jy = clamp(p.foot.junction.y, 0, rim.y - 1);
-  const junction = { r: Math.max(2 * MIN_RING_WIDTH + 1, p.foot.junction.r), y: jy };
-  const outer = clamp(p.foot.ring.outerRadius, MIN_RING_WIDTH + 1, junction.r);
-  const inner = clamp(p.foot.ring.innerRadius, 0, outer - MIN_RING_WIDTH);
-  let innerRing = p.foot.innerRing;
-  if (innerRing) {
-    const o = clamp(innerRing.outerRadius, MIN_RING_WIDTH, inner - MIN_RING_WIDTH);
-    const i = clamp(innerRing.innerRadius, 0, o - MIN_RING_WIDTH);
-    innerRing = o > MIN_RING_WIDTH && inner > 2 * MIN_RING_WIDTH ? { outerRadius: o, innerRadius: i } : null;
-  }
-  const foot: Foot = {
-    junction,
-    ring: { outerRadius: outer, innerRadius: inner },
-    recess: clamp(p.foot.recess, 0, jy),
-    innerRing,
-  };
+  const foot: Foot = { junction: { r: Math.max(3, p.foot.junction.r), y: jy } };
   const wall = p.wall
     .map((w) => ({ r: Math.max(0.5, w.r), y: w.y }))
     .filter((w) => w.y > jy && w.y < rim.y)
@@ -65,15 +44,7 @@ export function scaleProfile(p: Profile, f: number): Profile {
     ...p,
     rim: s(p.rim),
     wall: p.wall.map(s),
-    foot: {
-      junction: s(p.foot.junction),
-      ring: { outerRadius: p.foot.ring.outerRadius * f, innerRadius: p.foot.ring.innerRadius * f },
-      recess: p.foot.recess * f,
-      innerRing: p.foot.innerRing && {
-        outerRadius: p.foot.innerRing.outerRadius * f,
-        innerRadius: p.foot.innerRing.innerRadius * f,
-      },
-    },
+    foot: { junction: s(p.foot.junction) },
     wallThickness: p.wallThickness * f,
   };
 }
@@ -93,15 +64,7 @@ export function resizeProfile(p: Profile, rimRadius: number, height: number): Pr
     ...p,
     rim: { r: rimRadius, y: height },
     wall: p.wall.map((w) => ({ r: w.r * fr, y: w.y * fy })),
-    foot: {
-      ...p.foot,
-      junction: { r: p.foot.junction.r * fr, y: p.foot.junction.y * fy },
-      ring: { outerRadius: p.foot.ring.outerRadius * fr, innerRadius: p.foot.ring.innerRadius * fr },
-      innerRing: p.foot.innerRing && {
-        outerRadius: p.foot.innerRing.outerRadius * fr,
-        innerRadius: p.foot.innerRing.innerRadius * fr,
-      },
-    },
+    foot: { junction: { r: p.foot.junction.r * fr, y: p.foot.junction.y * fy } },
   });
 }
 
@@ -116,24 +79,26 @@ export function wallPolyline(p: Profile, steps = 32): Pt[] {
 }
 
 /**
- * Underside of the finished (trimmed) vessel from the axis out to the foot junction:
- * recess, optional inner ring, foot ring. Flat base if there is no recess.
+ * Underside of the finished (trimmed) vessel from the axis out to the foot junction. The foot ring
+ * is as thick as the wall and stands on the table; inside it the base is flush with the junction height.
+ * Flat base without a foot height, or if the foot is too small for a ring.
  */
 export function undersidePolyline(p: Profile): Pt[] {
-  const { junction, ring, recess, innerRing } = p.foot;
-  if (recess <= 0) return [{ r: 0, y: 0 }, { r: ring.outerRadius, y: 0 }, junction];
-  const out: Pt[] = [{ r: 0, y: recess }];
-  const addRing = (o: number, i: number) => {
-    if (i > 0) out.push({ r: i, y: recess });
-    out.push({ r: i, y: 0 }, { r: o, y: 0 });
-  };
-  if (innerRing) {
-    addRing(innerRing.outerRadius, innerRing.innerRadius);
-    out.push({ r: innerRing.outerRadius, y: recess });
-  }
-  addRing(ring.outerRadius, ring.innerRadius);
-  out.push(junction);
-  return dedupe(out);
+  const J = p.foot.junction;
+  const inner = J.r - p.wallThickness;
+  if (J.y <= 1e-6 || inner < 1) return dedupe([{ r: 0, y: 0 }, { r: J.r, y: 0 }, J]);
+  return [
+    { r: 0, y: J.y },
+    { r: inner, y: J.y },
+    { r: inner, y: 0 },
+    { r: J.r, y: 0 },
+    J,
+  ];
+}
+
+/** Height of the underside of the base (inside the foot ring). */
+export function baseHeight(p: Profile): number {
+  return p.foot.junction.r - p.wallThickness < 1 ? 0 : p.foot.junction.y;
 }
 
 /** Outer contour of the finished vessel: from the axis under the base, around the foot, up to the rim. */

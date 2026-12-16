@@ -27,12 +27,7 @@
   type Target =
     | { kind: 'rim' }
     | { kind: 'wall'; i: number }
-    | { kind: 'junction' }
-    | { kind: 'ringOuter' }
-    | { kind: 'ringInner' }
-    | { kind: 'innerRingOuter' }
-    | { kind: 'innerRingInner' }
-    | { kind: 'recess' };
+    | { kind: 'junction' };
 
   let svg: SVGSVGElement;
   let container: HTMLDivElement;
@@ -50,7 +45,7 @@
     // room to drag the vessel bigger, and for the dimension lines
     const halfW = maxR * 1.25 + 28;
     const top = h * 1.15 + 24;
-    const bottom = 14;
+    const bottom = 22;
     return { x: -halfW, y: -top, w: 2 * halfW, h: top + bottom };
   }
   let frozenView = $state<ReturnType<typeof fit> | null>(null);
@@ -76,7 +71,7 @@
   const wall = $derived(wallPolyline(profile, 24));
   const silhouette = $derived([
     { r: 0, y: 0 },
-    { r: profile.foot.recess > 0 ? profile.foot.ring.outerRadius : profile.foot.junction.r, y: 0 },
+    { r: profile.foot.junction.r, y: 0 },
     ...wall,
     { r: 0, y: profile.rim.y },
   ]);
@@ -135,25 +130,11 @@
         break;
       }
       case 'junction': {
+        // foot diameter and height
         const firstY = p.wall.length ? p.wall[0].y : p.rim.y;
-        f.junction = { r: Math.max(5, r), y: Math.min(firstY - 0.5, Math.max(f.recess, y)) };
+        f.junction = { r: Math.max(3, r), y: Math.min(firstY - 0.5, y) };
         break;
       }
-      case 'ringOuter':
-        f.ring.outerRadius = Math.min(f.junction.r, Math.max(f.ring.innerRadius + 2, r));
-        break;
-      case 'ringInner':
-        f.ring.innerRadius = Math.min(f.ring.outerRadius - 2, Math.max((f.innerRing?.outerRadius ?? 0) + 2, r));
-        break;
-      case 'innerRingOuter':
-        if (f.innerRing) f.innerRing.outerRadius = Math.min(f.ring.innerRadius - 2, Math.max(f.innerRing.innerRadius + 2, r));
-        break;
-      case 'innerRingInner':
-        if (f.innerRing) f.innerRing.innerRadius = Math.min(f.innerRing.outerRadius - 2, Math.max(0, r));
-        break;
-      case 'recess':
-        f.recess = Math.min(f.junction.y, y);
-        break;
     }
     onchange(normalizeProfile(p));
   }
@@ -238,6 +219,7 @@
   // dimension line positions
   const dimX = $derived(-maxR - 14);
   const dimY = $derived(profile.rim.y + 12);
+  const footDimY = $derived(6);
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -302,6 +284,11 @@
       <line x1={dimX - 3} x2={dimX + 3} y1="0" y2="0" />
       <line x1={dimX - 3} x2={dimX + 3} y1={-profile.rim.y} y2={-profile.rim.y} />
       <line x1={-profile.rim.r} x2={profile.rim.r} y1={-dimY} y2={-dimY} />
+      {#if profile.foot.junction.y > 0}
+        <line x1={-profile.foot.junction.r} x2={profile.foot.junction.r} y1={footDimY} y2={footDimY} />
+        <line x1={-profile.foot.junction.r} x2={-profile.foot.junction.r} y1={footDimY - 3} y2={footDimY + 3} />
+        <line x1={profile.foot.junction.r} x2={profile.foot.junction.r} y1={footDimY - 3} y2={footDimY + 3} />
+      {/if}
       <line x1={-profile.rim.r} x2={-profile.rim.r} y1={-dimY - 3} y2={-dimY + 3} />
       <line x1={profile.rim.r} x2={profile.rim.r} y1={-dimY - 3} y2={-dimY + 3} />
       <line x1={-profile.rim.r} x2={-profile.rim.r} y1={-dimY + 3} y2={-profile.rim.y} stroke-dasharray="{2 * mmPerPx}" />
@@ -332,21 +319,13 @@
       tabindex="0"
       onkeydown={(e) => e.key === 'Enter' && startEdit('diameter', { r: 0, y: dimY + 3 })}
     >Ø {fmtNum(profile.rim.r * 2, 1)} mm</text>
+    {#if profile.foot.junction.y > 0}
+      <text class="dim-label" x="0" y={footDimY + fontSize * 1.2} font-size={fontSize * 0.9} text-anchor="middle">
+        {$t('editor.footDim', { d: fmtNum(profile.foot.junction.r * 2, 1), h: fmtNum(profile.foot.junction.y, 1) })}
+      </text>
+    {/if}
 
     {#if !readonly}
-      <!-- foot handles -->
-      <g class="handles foot">
-        {#if profile.foot.recess > 0}
-          {#if profile.foot.innerRing}
-            {@render diamond({ r: profile.foot.innerRing.innerRadius, y: 0 }, { kind: 'innerRingInner' }, $t('editor.innerRingInner'))}
-            {@render diamond({ r: profile.foot.innerRing.outerRadius, y: 0 }, { kind: 'innerRingOuter' }, $t('editor.innerRingOuter'))}
-          {/if}
-          {@render diamond({ r: profile.foot.ring.innerRadius, y: 0 }, { kind: 'ringInner' }, $t('editor.ringInner'))}
-          {@render diamond({ r: profile.foot.ring.outerRadius, y: 0 }, { kind: 'ringOuter' }, $t('editor.ringOuter'))}
-        {/if}
-        {@render diamond({ r: 0, y: profile.foot.recess }, { kind: 'recess' }, $t('editor.recess'))}
-      </g>
-
       <!-- wall -->
       <g class="handles">
         <rect
@@ -358,8 +337,8 @@
           onpointerdown={(e) => startDrag(e, { kind: 'junction' })}
           role="button"
           tabindex="-1"
-          aria-label={$t('editor.junction')}
-        ><title>{$t('editor.junction')}</title></rect>
+          aria-label={$t('editor.foot')}
+        ><title>{$t('editor.footHint')}</title></rect>
         {#each profile.wall as w, i (i)}
           <circle
             cx={w.r}
@@ -408,20 +387,6 @@
   {/if}
 </div>
 
-{#snippet diamond(at: Pt, target: Target, label: string)}
-  <rect
-    x={at.r - handleR * 0.7}
-    y={-at.y - handleR * 0.7}
-    width={handleR * 1.4}
-    height={handleR * 1.4}
-    transform="rotate(45 {at.r} {-at.y})"
-    class="handle foot-handle"
-    onpointerdown={(e) => startDrag(e, target)}
-    role="button"
-    tabindex="-1"
-    aria-label={label}
-  ><title>{label}</title></rect>
-{/snippet}
 
 <style>
   .editor {
@@ -464,10 +429,7 @@
   }
   .handle.junction {
     fill: #f3e3c3;
-  }
-  .foot-handle {
-    fill: #f3e3c3;
-    cursor: ew-resize;
+    cursor: move;
   }
   .dragging .handle {
     cursor: grabbing;

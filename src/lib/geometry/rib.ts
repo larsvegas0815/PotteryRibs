@@ -9,19 +9,18 @@ export interface XY {
 }
 
 export const BAT_LOCATOR_DEPTH = 6;
-/** material between the widest point of the profile and the rib's back edge */
-export const RIB_MARGIN = 25;
+/** material between the widest point of the profile and the rib's back edge: room to hold the rib */
+export const RIB_MARGIN = 40;
 /** material behind the bat locator step */
 export const BAT_LOCATOR_MARGIN = 15;
-export const RIB_MIN_WIDTH = 50;
+export const RIB_MIN_WIDTH = 60;
 
 export function defaultRibSettings(): RibSettings {
   return {
     version: 1,
     thickness: 4,
-    bevel: 'none',
-    batLocator: { enabled: false, batDiameter: 300 },
-    minWidth: null,
+    bevel: 'right',
+    batLocator: { enabled: false, batDiameter: 150 },
   };
 }
 
@@ -73,7 +72,7 @@ export function ribShape(profile: Profile, settings: RibSettings, steps = 32): R
     else warnings.push('batTooSmall');
   }
 
-  const width = ribWidth(maxX, batX, settings.minWidth);
+  const width = ribWidth(maxX, batX);
   const outline = [...edge, { x: width, y: height }];
   if (batX !== null) {
     // no point at (width, 0): it would be collinear with its neighbours
@@ -100,9 +99,8 @@ export function ribShape(profile: Profile, settings: RibSettings, steps = 32): R
  * this works on the wet size and on the widest point of the profile, not just the rim, so bellied
  * forms get enough material at the back, and the bat locator always has material behind its step.
  */
-export function ribWidth(maxProfileX: number, batX: number | null, minWidth: number | null): number {
+export function ribWidth(maxProfileX: number, batX: number | null): number {
   let w = Math.max(RIB_MIN_WIDTH, maxProfileX + RIB_MARGIN);
   if (batX !== null) w = Math.max(w, batX + BAT_LOCATOR_MARGIN);
-  if (minWidth !== null) w = Math.max(w, minWidth);
   return Math.ceil(w);
 }

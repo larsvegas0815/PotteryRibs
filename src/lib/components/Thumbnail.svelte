@@ -9,7 +9,7 @@
   const maxR = $derived(Math.max(...wall.map((q) => q.r), profile.foot.junction.r));
   const silhouette = $derived([
     { r: 0, y: 0 },
-    { r: profile.foot.recess > 0 ? profile.foot.ring.outerRadius : profile.foot.junction.r, y: 0 },
+    { r: profile.foot.junction.r, y: 0 },
     ...wall,
     { r: 0, y: profile.rim.y },
   ]);

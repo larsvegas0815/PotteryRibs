@@ -1,10 +1,10 @@
 import type { Profile, Pt } from './types';
 import { offsetPolyline, removeLoops, revolvedVolume, lerp } from './polygon';
-import { outerContour, wallPolyline, wetProfile } from './profile';
+import { baseHeight, outerContour, wallPolyline, wetProfile } from './profile';
 
 /** Height of the inside floor: the base is as thick as the wall above the highest part of the underside. */
 export function floorHeight(p: Profile): number {
-  return p.foot.recess + p.wallThickness;
+  return baseHeight(p) + p.wallThickness;
 }
 
 /**

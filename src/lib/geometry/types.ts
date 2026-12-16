@@ -7,22 +7,13 @@ export interface Pt {
   y: number;
 }
 
-export interface FootRing {
-  /** radius of the ring's outer edge on the standing surface */
-  outerRadius: number;
-  /** radius of the ring's inner edge on the standing surface */
-  innerRadius: number;
-}
-
 export interface Foot {
-  /** Where the wall meets the foot: the outer contour runs straight from here down to the ring. */
+  /**
+   * Upper outer edge of the foot: its radius is the foot radius, its height the foot height.
+   * The foot is a trimmed ring as thick as the wall; the underside of the base inside the ring is
+   * flush with this point. Height 0 means a flat base without a foot.
+   */
   junction: Pt;
-  /** The (outer) foot ring. With `recess` = 0 the base is flat and the ring has no meaning. */
-  ring: FootRing;
-  /** Height of the underside inside the ring(s) above the standing surface (the trimmed recess). */
-  recess: number;
-  /** Optional second, inner ring for large plates. Must lie inside `ring`. */
-  innerRing: FootRing | null;
 }
 
 export interface Profile {
@@ -47,8 +38,6 @@ export interface RibSettings {
   /** 45° bevel on the profile edge: right-handed on the top face, left-handed on the bottom face */
   bevel: RibBevel;
   batLocator: { enabled: boolean; batDiameter: number };
-  /** Optional wider rib; the rib is never narrower than what the profile needs. */
-  minWidth: number | null;
 }
 
 export type GlazeFinish = 'matte' | 'satin' | 'gloss';

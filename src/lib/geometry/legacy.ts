@@ -77,13 +77,8 @@ export function convertLegacyForm(f: LegacyForm): ConvertedForm {
     version: 1,
     rim: { r: f.diameter / 2, y: f.height },
     wall: [],
-    // the old foot is a plain cylinder: straight down from the junction, flat base
-    foot: {
-      junction: { r: footR, y: f.footHeight },
-      ring: { outerRadius: footR, innerRadius: footR * 0.8 },
-      recess: 0,
-      innerRing: null,
-    },
+    // the old foot height and diameter become the trimmed foot
+    foot: { junction: { r: footR, y: f.footHeight } },
     wallThickness: 5,
     shrinkage: f.shrinkage,
   };
@@ -109,8 +104,6 @@ export function convertLegacyForm(f: LegacyForm): ConvertedForm {
     thickness: f.cncThickness > 0 ? f.cncThickness : 4,
     bevel: f.ribBevel === 'RH' ? 'right' : f.ribBevel === 'LH' ? 'left' : 'none',
     batLocator: { enabled: f.addBatLocator, batDiameter: f.batDiameter },
-    // the old rib width was set by hand; never make the new rib narrower
-    minWidth: f.ribWidth > 0 ? f.ribWidth : null,
   };
   const status = f.status === 'PR' ? 'production' : f.status === 'TE' ? 'testing' : 'draft';
   return {

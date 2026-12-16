@@ -27,6 +27,13 @@ export interface StoredForm {
 
 export type FormPatch = Partial<Pick<StoredForm, 'name' | 'status' | 'profile' | 'rib' | 'glaze' | 'notes'>>;
 
+export type AssignMode = 'move' | 'copy' | 'link';
+
+export interface Slicer {
+  id: string;
+  name: string;
+}
+
 export const api = {
   listCollections: () => invoke<Collection[]>('list_collections'),
   createCollection: (name: string) => invoke<number>('create_collection', { name }),
@@ -43,6 +50,20 @@ export const api = {
   deleteForm: (id: number) => invoke<void>('delete_form', { id }),
   setFormCollections: (id: number, collectionIds: number[]) =>
     invoke<void>('set_form_collections', { id, collectionIds }),
+
+  /** link: also in the target; move: and out of `from`; copy: independent copies. Returns the ids in the target. */
+  assignForms: (formIds: number[], target: number, mode: AssignMode, from: number | null) =>
+    invoke<number[]>('assign_forms', { formIds, target, mode, from }),
+  deleteForms: (ids: number[]) => invoke<void>('delete_forms', { ids }),
+
+  backupTo: (path: string) => invoke<void>('backup_to', { path }),
+  /** Returns the file the previous data was saved to. */
+  restoreFrom: (path: string) => invoke<string>('restore_from', { path }),
+  backupFolder: () => invoke<string>('backup_folder'),
+
+  installedSlicers: () => invoke<Slicer[]>('installed_slicers'),
+  openInSlicer: (slicer: string, fileName: string, data: Uint8Array) =>
+    invoke<void>('open_in_slicer', { slicer, fileName, data: Array.from(data) }),
 
   getSetting: (key: string) => invoke<string | null>('get_setting', { key }),
   setSetting: (key: string, value: string) => invoke<void>('set_setting', { key, value }),

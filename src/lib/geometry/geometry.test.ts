@@ -30,7 +30,7 @@ function cylinder(R: number, H: number, t = 5, shrinkage = 0): Profile {
     version: 1,
     rim: { r: R, y: H },
     wall: [],
-    foot: { junction: { r: R, y: 0 }, ring: { outerRadius: R, innerRadius: R - 5 }, recess: 0, innerRing: null },
+    foot: { junction: { r: R, y: 0 } },
     wallThickness: t,
     shrinkage,
   };
@@ -100,30 +100,32 @@ describe('spline', () => {
 describe('profile', () => {
   it('builds the outer contour from the axis around the foot to the rim', () => {
     const p = defaultProfile();
+    const J = p.foot.junction, t = p.wallThickness;
     const c = outerContour(p);
-    expect(c[0]).toEqual({ r: 0, y: p.foot.recess });
+    // the base is flush with the top of the foot, the ring is as thick as the wall
+    expect(c.slice(0, 5)).toEqual([
+      { r: 0, y: J.y },
+      { r: J.r - t, y: J.y },
+      { r: J.r - t, y: 0 },
+      { r: J.r, y: 0 },
+      J,
+    ]);
     expect(c.at(-1)).toEqual(p.rim);
-    // the standing surface is the foot ring
-    const onTable = c.filter((q) => q.y === 0).map((q) => q.r);
-    expect(onTable).toEqual([p.foot.ring.innerRadius, p.foot.ring.outerRadius]);
   });
 
-  it('adds a second foot ring for plates', () => {
+  it('has a flat base without a foot height', () => {
     const p = defaultProfile();
-    p.foot.innerRing = { outerRadius: 15, innerRadius: 10 };
-    const onTable = outerContour(p).filter((q) => q.y === 0).map((q) => q.r);
-    expect(onTable).toEqual([10, 15, p.foot.ring.innerRadius, p.foot.ring.outerRadius]);
+    p.foot.junction.y = 0;
+    expect(outerContour(p).slice(0, 2)).toEqual([{ r: 0, y: 0 }, { r: p.foot.junction.r, y: 0 }]);
   });
 
-  it('keeps the foot consistent when normalizing', () => {
+  it('keeps the foot and the wall inside the vessel when normalizing', () => {
     const p = defaultProfile();
-    p.foot.ring.outerRadius = 80; // wider than the junction
-    p.foot.recess = 50; // higher than the junction
+    p.foot.junction.y = 500; // above the rim
     p.wall.push({ r: 10, y: 500 }); // above the rim
     const n = normalizeProfile(p);
-    expect(n.foot.ring.outerRadius).toBe(n.foot.junction.r);
-    expect(n.foot.recess).toBe(n.foot.junction.y);
-    expect(n.wall.every((w) => w.y < n.rim.y)).toBe(true);
+    expect(n.foot.junction.y).toBeLessThan(n.rim.y);
+    expect(n.wall.every((w) => w.y < n.rim.y && w.y > n.foot.junction.y)).toBe(true);
   });
 
   it('resizes proportionally', () => {
@@ -141,10 +143,10 @@ describe('vessel', () => {
     expect(capacityMl(cylinder(50, 100))).toBeCloseTo((Math.PI * 45 * 45 * 95) / 1000, 1);
   });
 
-  it('puts the inner floor above the foot recess', () => {
+  it('puts the inner floor one wall thickness above the base', () => {
     const p = defaultProfile();
     const inner = innerContour(p);
-    expect(inner[0]).toEqual({ r: 0, y: p.foot.recess + p.wallThickness });
+    expect(inner[0]).toEqual({ r: 0, y: p.foot.junction.y + p.wallThickness });
     expect(inner.at(-1)!.y).toBeCloseTo(p.rim.y);
     expect(inner.at(-1)!.r).toBeCloseTo(p.rim.r - p.wallThickness, 0);
   });
@@ -194,7 +196,7 @@ describe('rib', () => {
     const s = ribShape(p, ribSettings());
     const maxX = Math.max(...s.outline.slice(0, s.profileCount).map((q) => q.x));
     expect(maxX).toBeGreaterThan((p.rim.r - p.foot.junction.r) * wetFactor(p));
-    expect(s.width).toBeGreaterThanOrEqual(maxX + 25);
+    expect(s.width).toBeGreaterThanOrEqual(maxX + 40);
   });
 
   it('places the bat locator at the bat edge and keeps material behind it', () => {
@@ -213,9 +215,16 @@ describe('rib', () => {
     expect(s.warnings).toContain('batTooSmall');
   });
 
-  it('respects a wider minimum width', () => {
-    const s = ribShape(defaultProfile(), ribSettings({ minWidth: 180 }));
-    expect(s.width).toBe(180);
+  it('has defaults for a right-handed potter and a 150 mm bat', () => {
+    const r = defaultRibSettings();
+    expect(r.bevel).toBe('right');
+    expect(r.batLocator.batDiameter).toBe(150);
+  });
+
+  it('leaves room to hold the rib behind the widest point', () => {
+    const s = ribShape(defaultProfile(), ribSettings());
+    const maxX = Math.max(...s.outline.slice(0, s.profileCount).map((q) => q.x));
+    expect(s.width).toBeGreaterThanOrEqual(Math.max(60, maxX + 40));
   });
 });
 

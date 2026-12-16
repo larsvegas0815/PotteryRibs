@@ -42,7 +42,13 @@ export function parseProfile(json: string): Profile {
 
 export function parseRib(json: string): RibSettings {
   const r = parse(json, defaultRibSettings);
-  return { ...r, batLocator: { ...defaultRibSettings().batLocator, ...r.batLocator } };
+  // only the known fields (older documents may carry fields that no longer exist)
+  return {
+    version: 1,
+    thickness: r.thickness,
+    bevel: r.bevel,
+    batLocator: { ...defaultRibSettings().batLocator, ...r.batLocator },
+  };
 }
 
 export function parseGlaze(json: string): Glaze {

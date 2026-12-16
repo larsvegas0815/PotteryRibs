@@ -5,6 +5,13 @@
 
   let { children } = $props();
 
+  // no browser context menu (Reload, Inspect Element) except where text can be copied and pasted
+  function onContextMenu(e: MouseEvent) {
+    const el = e.target as HTMLElement;
+    if (el.closest('input, textarea, [contenteditable="true"]')) return;
+    e.preventDefault();
+  }
+
   onMount(async () => {
     try {
       const saved = await api.getSetting('locale');
@@ -14,6 +21,8 @@
     }
   });
 </script>
+
+<svelte:window oncontextmenu={onContextMenu} />
 
 {@render children()}
 

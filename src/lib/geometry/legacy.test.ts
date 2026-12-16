@@ -37,17 +37,14 @@ describe('legacy conversion', () => {
     expect(w.at(-1)).toEqual({ r: 42.5, y: 100 });
   });
 
-  it('keeps the dimensions and the cylindrical foot', () => {
+  it('keeps the dimensions; the old foot becomes the trimmed foot', () => {
     const { profile } = convertLegacyForm(legacy());
     expect(profile.rim).toEqual({ r: 42.5, y: 100 });
     expect(profile.foot.junction).toEqual({ r: 25, y: 5 });
-    expect(profile.foot.recess).toBe(0);
     expect(profile.shrinkage).toBe(15);
-    // flat base, straight down from the junction
-    expect(outerContour(profile).slice(0, 3)).toEqual([
-      { r: 0, y: 0 },
-      { r: 25, y: 0 },
-      { r: 25, y: 5 },
+    expect(outerContour(profile).slice(0, 2)).toEqual([
+      { r: 0, y: 5 },
+      { r: 20, y: 5 },
     ]);
   });
 
@@ -76,7 +73,6 @@ describe('legacy conversion', () => {
     expect(c.rib.bevel).toBe('right');
     expect(c.rib.batLocator).toEqual({ enabled: true, batDiameter: 300 });
     expect(c.rib.thickness).toBe(4);
-    expect(c.rib.minWidth).toBe(68);
     expect(convertLegacyForm(legacy({ status: 'PR', ribBevel: 'LH' })).rib.bevel).toBe('left');
   });
 
@@ -86,6 +82,5 @@ describe('legacy conversion', () => {
     const s = ribShape(c.profile, c.rib);
     const top = s.outline[s.profileCount - 1];
     expect(top.x).toBeCloseTo(((f.diameter - f.footDiameter) / 2) * wetFactor(c.profile));
-    expect(s.width).toBeGreaterThanOrEqual(f.ribWidth);
   });
 });

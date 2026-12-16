@@ -5,7 +5,7 @@
 //! only cares about names, status, timestamps and which collections a form belongs to.
 //! A form can be in any number of collections (n:m via `collection_forms`).
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, MAIN_DB};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -346,6 +346,122 @@ impl Db {
         Ok(())
     }
 
+    /// Puts several forms into another collection in one go.
+    /// `link`: the same form is then in both collections. `move`: like link, and the form leaves `from`.
+    /// `copy`: an independent copy (same name and status) goes into the target. Returns the ids now in the target.
+    pub fn assign_forms(&mut self, form_ids: &[i64], target: i64, mode: &str, from: Option<i64>) -> Result<Vec<i64>> {
+        if !["link", "move", "copy"].contains(&mode) {
+            return Err(DbError::Invalid(format!("mode {mode}")));
+        }
+        let tx = self.conn.transaction()?;
+        let mut out = Vec::with_capacity(form_ids.len());
+        for &id in form_ids {
+            let fid = if mode == "copy" {
+                let n = tx.execute(
+                    "INSERT INTO forms (name, status, profile, rib, glaze, notes)
+                     SELECT name, status, profile, rib, glaze, notes FROM forms WHERE id = ?1",
+                    [id],
+                )?;
+                expect_one(n, "form", id)?;
+                tx.last_insert_rowid()
+            } else {
+                id
+            };
+            add_to_collection(&tx, fid, target)?;
+            if mode == "move"
+                && let Some(from) = from.filter(|&f| f != target)
+            {
+                tx.execute(
+                    "DELETE FROM collection_forms WHERE form_id = ?1 AND collection_id = ?2",
+                    params![fid, from],
+                )?;
+            }
+            out.push(fid);
+        }
+        tx.commit()?;
+        Ok(out)
+    }
+
+    pub fn delete_forms(&mut self, ids: &[i64]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for id in ids {
+            tx.execute("DELETE FROM forms WHERE id = ?1", [id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    // ---- backup ---------------------------------------------------------------------
+
+    /// Writes a consistent copy of the whole database to `path` (overwrites it).
+    pub fn backup_to(&self, path: &Path) -> Result<()> {
+        if path.exists() {
+            std::fs::remove_file(path).map_err(|e| DbError::Invalid(format!("{}: {e}", path.display())))?;
+        }
+        self.conn.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+        Ok(())
+    }
+
+    /// Replaces all data with the content of a backup file, after checking that it is one.
+    pub fn restore_from(&mut self, path: &Path) -> Result<()> {
+        {
+            let src = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(|_| DbError::Invalid("not a PotteryRibs database".into()))?;
+            let tables: i64 = src
+                .query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type = 'table'
+                     AND name IN ('forms', 'collections', 'collection_forms', 'settings')",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|_| DbError::Invalid("not a PotteryRibs database".into()))?;
+            let version: i64 = src.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            if tables != 4 {
+                return Err(DbError::Invalid("not a PotteryRibs database".into()));
+            }
+            if version as usize > MIGRATIONS.len() {
+                return Err(DbError::Invalid("the backup was made by a newer PotteryRibs".into()));
+            }
+        }
+        self.conn.restore(MAIN_DB, path, None::<fn(rusqlite::backup::Progress)>)?;
+        self.migrate()
+    }
+
+    /// Daily automatic backup into `dir` (one file per day, the newest `keep` are kept).
+    /// Returns the file written, or `None` if today's backup exists already.
+    pub fn auto_backup(&self, dir: &Path, keep: usize) -> Result<Option<std::path::PathBuf>> {
+        let io = |e: std::io::Error| DbError::Invalid(format!("{}: {e}", dir.display()));
+        std::fs::create_dir_all(dir).map_err(io)?;
+        let today: String = self.conn.query_row("SELECT strftime('%Y-%m-%d', 'now', 'localtime')", [], |r| r.get(0))?;
+        let file = dir.join(format!("auto-{today}.sqlite3"));
+        if file.exists() {
+            return Ok(None);
+        }
+        self.backup_to(&file)?;
+        let mut autos: Vec<_> = std::fs::read_dir(dir)
+            .map_err(io)?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("auto-") && n.ends_with(".sqlite3"))
+            })
+            .collect();
+        autos.sort(); // the date in the name sorts chronologically
+        let excess = autos.len().saturating_sub(keep);
+        for old in &autos[..excess] {
+            let _ = std::fs::remove_file(old);
+        }
+        Ok(Some(file))
+    }
+
+    /// Local timestamp for backup file names.
+    pub fn timestamp(&self) -> Result<String> {
+        Ok(self
+            .conn
+            .query_row("SELECT strftime('%Y-%m-%d-%H%M%S', 'now', 'localtime')", [], |r| r.get(0))?)
+    }
+
     // ---- settings -------------------------------------------------------------------
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
@@ -411,6 +527,63 @@ mod tests {
 
     fn named(name: &str) -> FormPatch {
         FormPatch { name: Some(name.into()), ..Default::default() }
+    }
+
+    #[test]
+    fn assigns_forms_by_link_move_and_copy() {
+        let mut db = Db::open_in_memory().unwrap();
+        let a = db.create_collection("A").unwrap();
+        let b = db.create_collection("B").unwrap();
+        let c = db.create_collection("C").unwrap();
+        let f = db.create_form(&named("Mug"), &[a]).unwrap();
+        let g = db.create_form(&named("Bowl"), &[a]).unwrap();
+
+        db.assign_forms(&[f], b, "link", Some(a)).unwrap();
+        assert_eq!(db.get_form(f).unwrap().collection_ids, vec![a, b]);
+
+        db.assign_forms(&[g], c, "move", Some(a)).unwrap();
+        assert_eq!(db.get_form(g).unwrap().collection_ids, vec![c]);
+
+        let copies = db.assign_forms(&[f, g], c, "copy", Some(a)).unwrap();
+        assert_eq!(copies.len(), 2);
+        assert!(!copies.contains(&f));
+        let copy = db.get_form(copies[0]).unwrap();
+        assert_eq!(copy.name, "Mug");
+        assert_eq!(copy.collection_ids, vec![c]);
+        // the original stays untouched
+        assert_eq!(db.get_form(f).unwrap().collection_ids, vec![a, b]);
+
+        assert!(db.assign_forms(&[f], 999, "link", None).is_err());
+        assert!(db.assign_forms(&[f], b, "teleport", None).is_err());
+    }
+
+    #[test]
+    fn backup_and_restore() {
+        let dir = std::env::temp_dir().join(format!("potteryribs-backup-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut db = Db::open_in_memory().unwrap();
+        let a = db.create_collection("A").unwrap();
+        db.create_form(&named("Mug"), &[a]).unwrap();
+        let file = dir.join("copy.sqlite3");
+        db.backup_to(&file).unwrap();
+
+        db.delete_collection(a).unwrap();
+        assert!(db.list_collections().unwrap().is_empty());
+        db.restore_from(&file).unwrap();
+        assert_eq!(db.list_collections().unwrap()[0].form_count, 1);
+
+        // anything else is refused and changes nothing
+        let junk = dir.join("junk.sqlite3");
+        std::fs::write(&junk, b"hello").unwrap();
+        assert!(db.restore_from(&junk).is_err());
+        assert_eq!(db.list_collections().unwrap().len(), 1);
+
+        // one automatic backup per day
+        let autos = dir.join("auto");
+        assert!(db.auto_backup(&autos, 3).unwrap().is_some());
+        assert!(db.auto_backup(&autos, 3).unwrap().is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

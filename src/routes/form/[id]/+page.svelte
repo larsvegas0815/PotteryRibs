@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
-  import { api, type Collection, type FormStatus, type StoredForm } from '$lib/api';
+  import { api, type Collection, type FormStatus, type Slicer, type StoredForm } from '$lib/api';
   import { t } from '$lib/i18n';
   import { fmtNum } from '$lib/format';
   import { docFromStored, GLAZE_COLORS, History, type FormDoc } from '$lib/formdoc';
@@ -32,6 +32,8 @@
   let saveState = $state<'saved' | 'pending' | 'error'>('saved');
   let error = $state<string | null>(null);
   let message = $state<string | null>(null);
+  let slicers = $state<Slicer[] | null>(null);
+  let slicerMenu = $state(false);
   let history = $state.raw<History<FormDoc> | null>(null);
   let historyTick = $state(0); // makes canUndo/canRedo reactive
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -45,6 +47,10 @@
   });
 
   onMount(() => {
+    api.installedSlicers().then(
+      (s) => (slicers = s),
+      () => (slicers = []),
+    );
     return () => {
       if (saveTimer) {
         clearTimeout(saveTimer);
@@ -153,33 +159,6 @@
     form.collectionIds = ids;
   }
 
-  // ---- foot options ----
-
-  const hasFootRing = $derived((doc?.profile.foot.recess ?? 0) > 0);
-
-  function toggleFootRing(on: boolean) {
-    edit((d) => {
-      const p = d.profile, f = p.foot;
-      if (on) {
-        const firstWallY = p.wall.length ? p.wall[0].y : p.rim.y;
-        f.junction.y = Math.min(Math.max(f.junction.y, 8), firstWallY - 1);
-        f.recess = Math.min(3, f.junction.y);
-        f.ring.outerRadius = Math.max(4, f.junction.r - 2);
-        f.ring.innerRadius = Math.max(0, f.ring.outerRadius - 6);
-      } else {
-        f.recess = 0;
-        f.innerRing = null;
-      }
-    });
-  }
-
-  function toggleInnerRing(on: boolean) {
-    edit((d) => {
-      const f = d.profile.foot;
-      f.innerRing = on ? { outerRadius: f.ring.innerRadius * 0.55, innerRadius: f.ring.innerRadius * 0.45 } : null;
-    });
-  }
-
   // ---- derived figures ----
 
   const figures = $derived.by(() => {
@@ -218,10 +197,29 @@
   // ---- export ----
 
   async function exportStl() {
-    if (!doc || !rib || !form || !figures) return;
-    const stl = toBinaryStl(ribTriangles(rib, doc.rib.thickness, doc.rib.bevel), `PotteryRibs ${form.name}`);
-    if (await saveFile(`${fileBase(form.name, figures.diameter, figures.height)}-rib.stl`, stl, { name: 'STL', ext: 'stl' }))
-      flash($t('export.saved'));
+    const stl = stlData();
+    if (!stl) return;
+    if (await saveFile(stl.name, stl.data, { name: 'STL', ext: 'stl' })) flash($t('export.saved'));
+  }
+
+  function stlData() {
+    if (!doc || !rib || !form || !figures) return null;
+    return {
+      name: `${fileBase(form.name, figures.diameter, figures.height)}-rib.stl`,
+      data: toBinaryStl(ribTriangles(rib, doc.rib.thickness, doc.rib.bevel), `PotteryRibs ${form.name}`),
+    };
+  }
+
+  async function sendToSlicer(s: Slicer) {
+    slicerMenu = false;
+    const stl = stlData();
+    if (!stl) return;
+    try {
+      await api.openInSlicer(s.id, stl.name, stl.data);
+      flash($t('export.opened', { name: s.name }));
+    } catch (e) {
+      flash($t('common.error', { message: String(e) }));
+    }
   }
 
   async function exportSvg() {
@@ -247,7 +245,10 @@
   const bevels: RibBevel[] = ['none', 'right', 'left'];
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window
+  onkeydown={onKey}
+  onpointerdown={(e) => slicerMenu && !(e.target as HTMLElement).closest(".split") && (slicerMenu = false)}
+/>
 
 {#if error}
   <p class="error">{$t('common.error', { message: error })}</p>
@@ -336,30 +337,6 @@
         </details>
 
         <details open>
-          <summary>{$t('foot.title')}</summary>
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={hasFootRing}
-              disabled={readonly}
-              onchange={(e) => toggleFootRing(e.currentTarget.checked)}
-            />
-            {$t('foot.ring')}
-          </label>
-          {#if hasFootRing}
-            <label class="check">
-              <input
-                type="checkbox"
-                checked={doc.profile.foot.innerRing !== null}
-                disabled={readonly}
-                onchange={(e) => toggleInnerRing(e.currentTarget.checked)}
-              />
-              {$t('foot.innerRing')}
-            </label>
-          {/if}
-        </details>
-
-        <details open>
           <summary>{$t('rib.title')}</summary>
           <div class="rib-preview">{@html ribPreview}</div>
           {#if rib.warnings.includes('batTooSmall')}
@@ -387,7 +364,25 @@
           {@render numberRow($t('rib.thickness'), doc.rib.thickness, 1, 12, 0.5, (v) => (doc!.rib.thickness = v))}
           <p class="muted small">{$t('rib.size', { w: fmtNum(rib.width), h: fmtNum(rib.height, 0) })}</p>
           <div class="buttons">
-            <button class="primary" onclick={exportStl}>{$t('export.stl')}</button>
+            <div class="split">
+              <button class="primary" onclick={exportStl}>{$t('export.stl')}</button>
+              <button
+                class="primary arrow"
+                onclick={() => (slicerMenu = !slicerMenu)}
+                title={$t('export.slicers')}
+                aria-label={$t('export.slicers')}
+                aria-expanded={slicerMenu}>▾</button
+              >
+              {#if slicerMenu}
+                <div class="menu" role="menu">
+                  {#each slicers ?? [] as s (s.id)}
+                    <button role="menuitem" onclick={() => sendToSlicer(s)}>{$t('export.openIn', { name: s.name })}</button>
+                  {:else}
+                    <p class="muted small">{$t('export.noSlicer')}</p>
+                  {/each}
+                </div>
+              {/if}
+            </div>
             <button class="primary" onclick={exportSvg}>{$t('export.svg')}</button>
           </div>
           {#if message}<p class="flash">{message}</p>{/if}
@@ -397,8 +392,6 @@
           <summary>{$t('advanced.title')}</summary>
           {@render numberRow($t('advanced.shrinkage'), doc.profile.shrinkage, 0, 30, 0.5, (v) => (doc!.profile.shrinkage = v), '%')}
           {@render numberRow($t('advanced.wallThickness'), doc.profile.wallThickness, 2, 20, 0.5, (v) => (doc!.profile.wallThickness = v))}
-          {@render numberRow($t('advanced.minRibWidth'), doc.rib.minWidth ?? 0, 0, 300, 1, (v) => (doc!.rib.minWidth = v > 0 ? v : null))}
-          <p class="muted small">{$t('advanced.minRibWidthHint')}</p>
         </details>
 
         <details>
@@ -610,8 +603,53 @@
     gap: 0.5rem;
     margin-top: 0.5rem;
   }
-  .buttons button {
+  .buttons > button,
+  .split {
     flex: 1;
+  }
+  .split {
+    position: relative;
+    display: flex;
+  }
+  .split > button:first-child {
+    flex: 1;
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  .split .arrow {
+    padding: 0 0.55rem;
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    border-left: 1px solid rgb(255 255 255 / 0.35);
+  }
+  .split .menu {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    left: 0;
+    z-index: 20;
+    min-width: 100%;
+    background: white;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: 0 6px 24px rgb(0 0 0 / 0.12);
+    padding: 0.3rem;
+    display: flex;
+    flex-direction: column;
+  }
+  .split .menu button {
+    border: none;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    padding: 0.4rem 0.6rem;
+    border-radius: 5px;
+    white-space: nowrap;
+  }
+  .split .menu button:hover {
+    background: #e3edf3;
+  }
+  .split .menu p {
+    margin: 0.4rem 0.6rem;
   }
   .warning {
     color: #8a5a00;
