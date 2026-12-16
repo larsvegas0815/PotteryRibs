@@ -35,3 +35,20 @@ The app stores its database at the platform's app data directory
   from the foot junction up to the rim
 - the foot: junction (where wall and foot meet), foot ring, recess height, optional inner ring
 - the rib follows the full outer contour of the thrown piece and runs straight down below the foot junction
+
+## Import from potteryribs.com
+
+`scripts/export-legacy-user.sql` exports one user's collections and forms from the old Postgres
+database (read-only), `scripts/import-legacy.ts` converts them into the new profile model and writes
+them into the app's database. The old wall (quadratic B-spline in wet rib coordinates) is refitted with
+on-curve points to within 0.5 mm; the old cylindrical foot becomes a flat base with the junction at
+the old foot height. Repeating the import skips what is already there.
+
+```bash
+psql "$DATABASE_URL" -v username=tom -Atf scripts/export-legacy-user.sql > backups/tom.json
+npm run tauri dev   # once, so the app creates/migrates its database; then quit it
+npm run import-legacy -- backups/tom.json --dry-run
+npm run import-legacy -- backups/tom.json
+```
+
+`backups/` is not in git: it holds full database dumps with other users' data.

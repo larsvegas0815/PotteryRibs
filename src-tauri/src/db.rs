@@ -69,6 +69,11 @@ const MIGRATIONS: &[&str] = &[
         value TEXT NOT NULL
     );
     "#,
+    // 2: collections imported from the old web app keep their old id, so the import can be repeated
+    r#"
+    ALTER TABLE collections ADD COLUMN legacy_id INTEGER;
+    CREATE UNIQUE INDEX collections_legacy_id ON collections(legacy_id);
+    "#,
 ];
 
 pub const STATUSES: &[&str] = &["draft", "testing", "production"];
