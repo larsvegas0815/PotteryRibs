@@ -13,6 +13,7 @@
   import { confirmDestructive } from '$lib/dialogs';
   import { defaultProfile, defaultRibSettings } from '$lib/geometry';
   import Thumbnail from '$lib/components/Thumbnail.svelte';
+  import Logo from '$lib/components/Logo.svelte';
 
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
   const DRAG_TYPE = 'application/x-potteryribs-forms';
@@ -384,7 +385,7 @@
 
 <div class="layout">
   <nav>
-    <h1>PotteryRibs</h1>
+    <h1><Logo size={30} /><span>PotteryRibs</span></h1>
     <h2>{$t('collections.title')}</h2>
     <ul>
       {#each collections as c (c.id)}
@@ -561,6 +562,9 @@
     overflow-y: auto;
   }
   h1 {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
     font-size: 1.2rem;
     margin: 0 0.4rem 1rem;
   }
