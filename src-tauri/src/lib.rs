@@ -82,10 +82,17 @@ fn set_setting(state: DbState, key: String, value: String) -> CmdResult<()> {
     with_db(&state, |db| db.set_setting(&key, &value))
 }
 
+/// Writes an exported file (STL, SVG) to a path the user picked in the save dialog.
+#[tauri::command]
+fn save_export(path: String, data: Vec<u8>) -> Result<(), String> {
+    std::fs::write(&path, data).map_err(|e| format!("{path}: {e}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -108,6 +115,7 @@ pub fn run() {
             set_form_collections,
             get_setting,
             set_setting,
+            save_export,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
