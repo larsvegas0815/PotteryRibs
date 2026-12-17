@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# (The certificate and updater key can also be set without this script; notarization then needs
+#  APPLE_ID and APPLE_APP_PASSWORD: gh secret set APPLE_ID; gh secret set APPLE_APP_PASSWORD)
 # Stores the secrets the release workflow needs in the GitHub repository (run once, yourself):
 # - the Developer ID certificate as .p12 (Keychain Access → My Certificates → right-click →
 #   Export) and its password

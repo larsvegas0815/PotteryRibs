@@ -6,7 +6,8 @@
 #
 # Notarization: locally a keychain profile (default name "potteryribs", or NOTARY_PROFILE), made once with
 #   xcrun notarytool store-credentials potteryribs --apple-id <apple id> --team-id <team id>
-# in CI an App Store Connect API key (NOTARY_KEY = path of the .p8, NOTARY_KEY_ID, NOTARY_ISSUER).
+# in CI an App Store Connect API key (NOTARY_KEY = path of the .p8, NOTARY_KEY_ID, NOTARY_ISSUER)
+# or an Apple ID with an app-specific password (NOTARY_APPLE_ID, NOTARY_PASSWORD, NOTARY_TEAM_ID).
 # Needs the Rust targets aarch64-apple-darwin and x86_64-apple-darwin.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -38,6 +39,8 @@ codesign --sign "$IDENTITY" --timestamp "$DMG"
 
 if [ -n "${NOTARY_KEY:-}" ]; then
   AUTH=(--key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER")
+elif [ -n "${NOTARY_APPLE_ID:-}" ]; then
+  AUTH=(--apple-id "$NOTARY_APPLE_ID" --password "$NOTARY_PASSWORD" --team-id "$NOTARY_TEAM_ID")
 else
   AUTH=(--keychain-profile "$PROFILE")
 fi
