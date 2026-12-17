@@ -382,6 +382,42 @@ impl Db {
         Ok(out)
     }
 
+    /// Inserts forms from another database (all their data) into one collection. Returns the new ids.
+    pub fn import_forms(&mut self, forms: &[Form], collection_id: i64) -> Result<Vec<i64>> {
+        let tx = self.conn.transaction()?;
+        let mut ids = Vec::with_capacity(forms.len());
+        for f in forms {
+            let status = clean_status(&f.status)?;
+            tx.execute(
+                "INSERT INTO forms (name, status, profile, rib, glaze, notes, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![f.name, status, f.profile, f.rib, f.glaze, f.notes, f.created_at, f.updated_at],
+            )?;
+            let id = tx.last_insert_rowid();
+            add_to_collection(&tx, id, collection_id)?;
+            ids.push(id);
+        }
+        tx.commit()?;
+        Ok(ids)
+    }
+
+    /// Takes forms out of a collection; forms that are then in no collection are deleted.
+    pub fn remove_from_collection(&mut self, form_ids: &[i64], collection_id: i64) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for id in form_ids {
+            tx.execute(
+                "DELETE FROM collection_forms WHERE form_id = ?1 AND collection_id = ?2",
+                params![id, collection_id],
+            )?;
+            tx.execute(
+                "DELETE FROM forms WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM collection_forms WHERE form_id = ?1)",
+                [id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn delete_forms(&mut self, ids: &[i64]) -> Result<()> {
         let tx = self.conn.transaction()?;
         for id in ids {
@@ -402,27 +438,31 @@ impl Db {
         Ok(())
     }
 
+    /// Checks that a file is a PotteryRibs database this version can read.
+    pub fn check_file(path: &Path) -> Result<()> {
+        let src = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|_| DbError::Invalid("not a PotteryRibs database".into()))?;
+        let tables: i64 = src
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table'
+                 AND name IN ('forms', 'collections', 'collection_forms', 'settings')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|_| DbError::Invalid("not a PotteryRibs database".into()))?;
+        let version: i64 = src.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if tables != 4 {
+            return Err(DbError::Invalid("not a PotteryRibs database".into()));
+        }
+        if version as usize > MIGRATIONS.len() {
+            return Err(DbError::Invalid("the file was made by a newer PotteryRibs".into()));
+        }
+        Ok(())
+    }
+
     /// Replaces all data with the content of a backup file, after checking that it is one.
     pub fn restore_from(&mut self, path: &Path) -> Result<()> {
-        {
-            let src = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .map_err(|_| DbError::Invalid("not a PotteryRibs database".into()))?;
-            let tables: i64 = src
-                .query_row(
-                    "SELECT count(*) FROM sqlite_master WHERE type = 'table'
-                     AND name IN ('forms', 'collections', 'collection_forms', 'settings')",
-                    [],
-                    |r| r.get(0),
-                )
-                .map_err(|_| DbError::Invalid("not a PotteryRibs database".into()))?;
-            let version: i64 = src.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-            if tables != 4 {
-                return Err(DbError::Invalid("not a PotteryRibs database".into()));
-            }
-            if version as usize > MIGRATIONS.len() {
-                return Err(DbError::Invalid("the backup was made by a newer PotteryRibs".into()));
-            }
-        }
+        Self::check_file(path)?;
         self.conn.restore(MAIN_DB, path, None::<fn(rusqlite::backup::Progress)>)?;
         self.migrate()
     }
@@ -555,6 +595,27 @@ mod tests {
 
         assert!(db.assign_forms(&[f], 999, "link", None).is_err());
         assert!(db.assign_forms(&[f], b, "teleport", None).is_err());
+    }
+
+    #[test]
+    fn imports_forms_and_removes_them_from_a_collection() {
+        let mut a = Db::open_in_memory().unwrap();
+        let mut b = Db::open_in_memory().unwrap();
+        let ca = a.create_collection("A").unwrap();
+        let ca2 = a.create_collection("A2").unwrap();
+        let only = a.create_form(&named("Only here"), &[ca]).unwrap();
+        let shared = a.create_form(&named("Shared"), &[ca, ca2]).unwrap();
+        let forms = a.list_forms(Some(ca)).unwrap();
+
+        let cb = b.create_collection("B").unwrap();
+        let ids = b.import_forms(&forms, cb).unwrap();
+        assert_eq!(ids.len(), 2);
+        let names: Vec<_> = b.list_forms(Some(cb)).unwrap().into_iter().map(|f| f.name).collect();
+        assert_eq!(names, vec!["Only here", "Shared"]);
+
+        a.remove_from_collection(&[only, shared], ca).unwrap();
+        assert!(a.get_form(only).is_err());
+        assert_eq!(a.get_form(shared).unwrap().collection_ids, vec![ca2]);
     }
 
     #[test]

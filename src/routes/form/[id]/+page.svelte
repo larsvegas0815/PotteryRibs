@@ -25,6 +25,10 @@
   import Preview3D from '$lib/components/Preview3D.svelte';
 
   const id = $derived(Number(page.params.id));
+  /** database the form is in (query ?db=, 0 = the app's own) */
+  const dbId = $derived(Number(page.url.searchParams.get('db') ?? 0));
+  /** database of the loaded form: saving goes there even while the route changes */
+  let formDb = 0;
 
   let form = $state<StoredForm | null>(null);
   let doc = $state<FormDoc | null>(null);
@@ -43,6 +47,7 @@
   // (re)load when the route changes, e.g. after duplicating
   $effect(() => {
     void id;
+    void dbId;
     load();
   });
 
@@ -67,7 +72,9 @@
     form = null;
     doc = null;
     try {
-      const [f, cs] = await Promise.all([api.getForm(id), api.listCollections()]);
+      const db = dbId;
+      const [f, cs] = await Promise.all([api.getForm(db, id), api.listCollections(db)]);
+      formDb = db;
       form = f;
       collections = cs;
       doc = docFromStored(f);
@@ -101,7 +108,7 @@
     saveTimer = undefined;
     if (!doc || !form) return;
     try {
-      await api.updateForm(form.id, {
+      await api.updateForm(formDb, form.id, {
         name: form.name,
         status: form.status,
         profile: JSON.stringify(doc.profile),
@@ -155,7 +162,7 @@
     if (!form) return;
     const ids = on ? [...form.collectionIds, cid] : form.collectionIds.filter((c) => c !== cid);
     if (ids.length === 0) return; // a form stays in at least one collection
-    await api.setFormCollections(form.id, ids);
+    await api.setFormCollections(formDb, form.id, ids);
     form.collectionIds = ids;
   }
 
@@ -236,8 +243,8 @@
 
   async function duplicate() {
     if (!form) return;
-    const copy = await api.duplicateForm(form.id, $t('forms.copyName', { name: form.name }));
-    await goto(`/form/${copy}`);
+    const copy = await api.duplicateForm(formDb, form.id, $t('forms.copyName', { name: form.name }));
+    await goto(`/form/${copy}?db=${formDb}`);
   }
 
   const statuses: FormStatus[] = ['draft', 'testing', 'production'];

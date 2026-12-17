@@ -34,32 +34,62 @@ export interface Slicer {
   name: string;
 }
 
-export const api = {
-  listCollections: () => invoke<Collection[]>('list_collections'),
-  createCollection: (name: string) => invoke<number>('create_collection', { name }),
-  renameCollection: (id: number, name: string) => invoke<void>('rename_collection', { id, name }),
-  deleteCollection: (id: number) => invoke<void>('delete_collection', { id }),
-  reorderCollection: (collectionId: number, formIds: number[]) =>
-    invoke<void>('reorder_collection', { collectionId, formIds }),
+/** An open database file; id 0 is the app's own database. */
+export interface Database {
+  id: number;
+  path: string;
+  name: string;
+  main: boolean;
+}
 
-  listForms: (collectionId: number | null = null) => invoke<StoredForm[]>('list_forms', { collectionId }),
-  getForm: (id: number) => invoke<StoredForm>('get_form', { id }),
-  createForm: (data: FormPatch, collectionIds: number[]) => invoke<number>('create_form', { data, collectionIds }),
-  updateForm: (id: number, data: FormPatch) => invoke<void>('update_form', { id, data }),
-  duplicateForm: (id: number, name: string) => invoke<number>('duplicate_form', { id, name }),
-  deleteForm: (id: number) => invoke<void>('delete_form', { id }),
-  setFormCollections: (id: number, collectionIds: number[]) =>
-    invoke<void>('set_form_collections', { id, collectionIds }),
+export type TransferMode = 'move' | 'copy';
+
+export const api = {
+  listDatabases: () => invoke<Database[]>('list_databases'),
+  /** Opens an existing file, or with `create` makes a new, empty database there. */
+  openDatabase: (path: string, create = false) => invoke<number>('open_database', { path, create }),
+  closeDatabase: (id: number) => invoke<void>('close_database', { id }),
+
+  listCollections: (db: number) => invoke<Collection[]>('list_collections', { db }),
+  createCollection: (db: number, name: string) => invoke<number>('create_collection', { db, name }),
+  renameCollection: (db: number, id: number, name: string) => invoke<void>('rename_collection', { db, id, name }),
+  deleteCollection: (db: number, id: number) => invoke<void>('delete_collection', { db, id }),
+  reorderCollection: (db: number, collectionId: number, formIds: number[]) =>
+    invoke<void>('reorder_collection', { db, collectionId, formIds }),
+
+  listForms: (db: number, collectionId: number | null = null) =>
+    invoke<StoredForm[]>('list_forms', { db, collectionId }),
+  getForm: (db: number, id: number) => invoke<StoredForm>('get_form', { db, id }),
+  createForm: (db: number, data: FormPatch, collectionIds: number[]) =>
+    invoke<number>('create_form', { db, data, collectionIds }),
+  updateForm: (db: number, id: number, data: FormPatch) => invoke<void>('update_form', { db, id, data }),
+  duplicateForm: (db: number, id: number, name: string) => invoke<number>('duplicate_form', { db, id, name }),
+  deleteForm: (db: number, id: number) => invoke<void>('delete_form', { db, id }),
+  setFormCollections: (db: number, id: number, collectionIds: number[]) =>
+    invoke<void>('set_form_collections', { db, id, collectionIds }),
 
   /** link: also in the target; move: and out of `from`; copy: independent copies. Returns the ids in the target. */
-  assignForms: (formIds: number[], target: number, mode: AssignMode, from: number | null) =>
-    invoke<number[]>('assign_forms', { formIds, target, mode, from }),
-  deleteForms: (ids: number[]) => invoke<void>('delete_forms', { ids }),
+  assignForms: (db: number, formIds: number[], target: number, mode: AssignMode, from: number | null) =>
+    invoke<number[]>('assign_forms', { db, formIds, target, mode, from }),
+  deleteForms: (db: number, ids: number[]) => invoke<void>('delete_forms', { db, ids }),
 
-  backupTo: (path: string) => invoke<void>('backup_to', { path }),
+  /** A collection with its forms into another database; move deletes it in the source. */
+  transferCollection: (from: number, collectionId: number, to: number, mode: TransferMode) =>
+    invoke<number>('transfer_collection', { from, collectionId, to, mode }),
+  /** Forms into a collection of another database; move takes them out of the source collection. */
+  transferForms: (
+    from: number,
+    formIds: number[],
+    sourceCollection: number | null,
+    to: number,
+    target: number,
+    mode: TransferMode,
+  ) => invoke<number[]>('transfer_forms', { from, formIds, sourceCollection, to, target, mode }),
+
+  backupTo: (db: number, path: string) => invoke<void>('backup_to', { db, path }),
   /** Returns the file the previous data was saved to. */
-  restoreFrom: (path: string) => invoke<string>('restore_from', { path }),
-  backupFolder: () => invoke<string>('backup_folder'),
+  restoreFrom: (db: number, path: string) => invoke<string>('restore_from', { db, path }),
+  backupFolder: (db: number) => invoke<string>('backup_folder', { db }),
 
   installedSlicers: () => invoke<Slicer[]>('installed_slicers'),
   openInSlicer: (slicer: string, fileName: string, data: Uint8Array) =>
