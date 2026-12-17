@@ -1,0 +1,249 @@
+name: Release
+
+# A tag v1.2.3 builds macOS and Windows, publishes the GitHub release (download page and
+# auto-update read it) and its latest.json for the updater. Actions → Release → Run workflow
+# builds the same without publishing (artifacts on the run).
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # signs the updater archives (.sig next to them); public key in tauri.conf.json
+  TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+  # only the CI builds make updater archives: local builds have no signing key
+  UPDATER_CONFIG: '{"bundle":{"createUpdaterArtifacts":true}}'
+
+jobs:
+  test:
+    name: Tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      # the Rust build embeds the built frontend
+      - run: npm run build
+      - run: cargo clippy --all-targets -- -D warnings
+        working-directory: src-tauri
+      - run: cargo test
+        working-directory: src-tauri
+
+  windows:
+    name: Windows (x64)
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Check signing key
+        shell: bash
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::Secret TAURI_SIGNING_PRIVATE_KEY is missing (scripts/set-ci-secrets.sh)"
+            exit 1
+          fi
+      # NSIS setup, installs for all users into C:\Program Files (bundle.windows.nsis.installMode)
+      - run: npm run tauri build -- --bundles nsis --config "$env:UPDATER_CONFIG"
+      - name: Collect
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          SETUP=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe)
+          cp "$SETUP" dist/PotteryRibs-Setup.exe
+          cp "$SETUP.sig" dist/PotteryRibs-Setup.exe.sig
+          ls -l dist
+      - name: Smoke-test installer
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/PotteryRibs-Setup.exe -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "setup exit code $($p.ExitCode)" }
+          $exe = "$env:ProgramFiles\PotteryRibs\potteryribs.exe"
+          if (-not (Test-Path $exe)) {
+            Get-ChildItem "$env:ProgramFiles\PotteryRibs" -ErrorAction SilentlyContinue
+            throw "$exe missing"
+          }
+          $p = Start-Process "$env:ProgramFiles\PotteryRibs\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "uninstall exit code $($p.ExitCode)" }
+          for ($i = 0; $i -lt 30 -and (Test-Path $exe); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path $exe) { throw "uninstall left $exe" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    name: macOS (Universal)
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Import signing certificate
+        env:
+          CERT_P12: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CERT_P12" ] || [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::Signing secrets are missing (scripts/set-ci-secrets.sh)"
+            exit 1
+          fi
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KC_PASS=$(uuidgen)
+          echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$CERT_PASSWORD" \
+            -T /usr/bin/codesign -f pkcs12
+          security set-key-partition-list -S apple-tool:,apple: -k "$KC_PASS" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" \
+            | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"')
+          test -n "$IDENTITY"
+          echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+      - name: Notarization key
+        env:
+          API_KEY_P8: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          echo "$API_KEY_P8" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+          echo "NOTARY_KEY=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+      # signed app (Tauri signs with APPLE_SIGNING_IDENTITY: hardened runtime, timestamp),
+      # DMG, notarization of the DMG (covers the app inside), staple
+      - name: Build, sign and notarize
+        env:
+          NOTARY_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+        run: ./scripts/release-mac.sh --config "$UPDATER_CONFIG"
+      - name: Collect
+        run: |
+          set -euo pipefail
+          B=src-tauri/target/universal-apple-darwin/release/bundle/macos
+          cp "$B/PotteryRibs.app.tar.gz" dist/PotteryRibs-mac.app.tar.gz
+          cp "$B/PotteryRibs.app.tar.gz.sig" dist/PotteryRibs-mac.app.tar.gz.sig
+          ls -l dist
+      - name: Remove signing keychain and key
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+          if [ -n "${KEYCHAIN:-}" ]; then security delete-keychain "$KEYCHAIN" || true; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check tag matches the app version
+        run: |
+          set -euo pipefail
+          VERSION=$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "::error::Tag $TAG does not match tauri.conf.json version $VERSION (scripts/bump-version.sh)"
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Release notes from commits since the previous tag
+        run: |
+          set -euo pipefail
+          NOTES="$RUNNER_TEMP/notes.md"
+          if PREV=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null); then
+            git log --no-merges --reverse --format='%s' "$PREV..$TAG" \
+              | grep -viE '^(chore|ci|style|build|test|docs)(\([^)]*\))?!?:|^bump version|^version [0-9]' \
+              | sed -e 's/^/- /' > "$NOTES" || true
+            [ -s "$NOTES" ] || echo "- Maintenance and internal improvements" > "$NOTES"
+          else
+            echo "- Initial release" > "$NOTES"
+          fi
+          cat "$NOTES"
+          echo "NOTES=$NOTES" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Updater manifest (latest.json)
+        run: |
+          set -euo pipefail
+          ls -l dist
+          python3 - <<'EOF'
+          import json, os, datetime
+          tag, version = os.environ["TAG"], os.environ["VERSION"]
+          base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}"
+          sig = lambda f: open(f"dist/{f}.sig").read().strip()
+          mac = {"signature": sig("PotteryRibs-mac.app.tar.gz"), "url": f"{base}/PotteryRibs-mac.app.tar.gz"}
+          win = {"signature": sig("PotteryRibs-Setup.exe"), "url": f"{base}/PotteryRibs-Setup.exe"}
+          manifest = {
+              "version": version,
+              "notes": open(os.environ["NOTES"]).read().strip(),
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": {"darwin-aarch64": mac, "darwin-x86_64": mac, "windows-x86_64": win},
+          }
+          json.dump(manifest, open("dist/latest.json", "w"), indent=2)
+          EOF
+          cat dist/latest.json
+      - name: Create GitHub release
+        run: |
+          set -euo pipefail
+          FLAGS=(--latest)
+          # v1.2.0-beta.1 etc.: prerelease, neither the download page nor the updater offer it
+          if [[ "$TAG" == *-* ]]; then FLAGS=(--prerelease --latest=false); fi
+          gh release create "$TAG" --title "PotteryRibs $VERSION" --notes-file "$NOTES" "${FLAGS[@]}" \
+            dist/PotteryRibs-mac.dmg dist/PotteryRibs-Setup.exe \
+            dist/PotteryRibs-mac.app.tar.gz dist/PotteryRibs-mac.app.tar.gz.sig \
+            dist/PotteryRibs-Setup.exe.sig dist/latest.json

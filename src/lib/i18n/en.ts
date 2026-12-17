@@ -144,6 +144,18 @@ const en = {
   'common.create': 'Create',
   'common.cancel': 'Cancel',
   'common.error': 'Something went wrong: {message}',
+
+  'update.available': 'New version available',
+  'update.question': 'PotteryRibs {version} is out (installed: {current}). Update now?',
+  'update.windowsAdmin': 'Windows asks for administrator rights to install it.',
+  'update.now': 'Update now',
+  'update.page': 'Download page',
+  'update.later': 'Later',
+  'update.downloading': 'Downloading and verifying …',
+  'update.installing': 'Installing, PotteryRibs restarts in a moment …',
+  'update.failed': 'Update failed',
+  'update.failedHint': 'The new version can also be downloaded from the download page.',
+  'update.close': 'Close',
 };
 
 export default en;

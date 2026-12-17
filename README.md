@@ -35,18 +35,36 @@ The app's own database is in the platform's app data directory
 (macOS: `~/Library/Application Support/com.potteryribs.app/potteryribs.sqlite3`); other database files
 can be opened from anywhere.
 
-## Release (macOS)
+## Release
 
-`scripts/release-mac.sh` builds a universal app (Apple Silicon and Intel), signs it with the
-Developer ID certificate in the keychain, packs it into `dist/PotteryRibs-mac.dmg`, has Apple notarize
-it and staples the ticket. Notarization reads its credentials from a keychain profile, made once with
+```bash
+scripts/bump-version.sh 0.2.0          # version in package.json, Cargo.toml, tauri.conf.json; commit + tag
+git push && git push origin v0.2.0     # starts .github/workflows/release.yml
+```
+
+The workflow builds and tests on GitHub:
+
+- **macOS:** universal app (Apple Silicon and Intel), signed with the Developer ID, in
+  `PotteryRibs-mac.dmg`, notarized and stapled (`scripts/release-mac.sh`)
+- **Windows:** NSIS setup `PotteryRibs-Setup.exe`, installs for all users into `C:\Program Files\PotteryRibs`
+  (not code-signed: SmartScreen warns on the first start)
+
+and publishes the GitHub release with `latest.json` for the auto-update. At start the app reads
+`latest.json` of the latest release and offers newer versions (`src/lib/components/UpdateDialog.svelte`);
+updates are checked against the updater public key in `tauri.conf.json`. The private key is
+`~/.tauri/potteryribs-updater.key` and the secret `TAURI_SIGNING_PRIVATE_KEY`; without it no update
+can be published, so keep a backup. Tags with a suffix (`v0.2.0-beta.1`) become prereleases that
+neither the download page nor the updater offer. Actions → Release → Run workflow builds without publishing.
+
+The secrets (certificate, notarization API key, updater key) are stored once with
+`scripts/set-ci-secrets.sh`. `scripts/release-mac.sh` also works locally, with a notarization
+keychain profile:
 
 ```bash
 xcrun notarytool store-credentials potteryribs --apple-id <apple id> --team-id <team id>
 ```
 
-The download page lives in the `gh-pages` branch and links to the latest release's
-`PotteryRibs-mac.dmg`.
+The download page lives in the `gh-pages` branch and links to the latest release's assets.
 
 ## Geometry conventions
 

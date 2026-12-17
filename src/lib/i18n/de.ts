@@ -147,6 +147,18 @@ const de: Messages = {
   'common.create': 'Anlegen',
   'common.cancel': 'Abbrechen',
   'common.error': 'Da ist etwas schiefgegangen: {message}',
+
+  'update.available': 'Neue Version verfügbar',
+  'update.question': 'PotteryRibs {version} ist da (installiert: {current}). Jetzt aktualisieren?',
+  'update.windowsAdmin': 'Windows fragt bei der Installation nach Administratorrechten.',
+  'update.now': 'Jetzt aktualisieren',
+  'update.page': 'Download-Seite',
+  'update.later': 'Später',
+  'update.downloading': 'Wird heruntergeladen und geprüft …',
+  'update.installing': 'Wird installiert, PotteryRibs startet gleich neu …',
+  'update.failed': 'Update fehlgeschlagen',
+  'update.failedHint': 'Die neue Version kann auch von der Download-Seite geladen werden.',
+  'update.close': 'Schließen',
 };
 
 export default de;

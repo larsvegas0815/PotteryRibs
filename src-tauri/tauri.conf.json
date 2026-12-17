@@ -33,6 +33,27 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "languages": [
+          "German",
+          "English"
+        ],
+        "displayLanguageSelector": false
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDkwQTQ4QzdCODMxMzUxMTcKUldRWFVST0RlNHlra0w2WjZlRnNnWEJnR0JWK1VDeGhaZ1dTREFJdFd1bzdIOHRVcFVBT2RveDgK",
+      "endpoints": [
+        "https://github.com/larsvegas0815/PotteryRibs/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

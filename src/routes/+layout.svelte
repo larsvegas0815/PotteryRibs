@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '$lib/api';
   import { locale, type Locale } from '$lib/i18n';
+  import UpdateDialog from '$lib/components/UpdateDialog.svelte';
 
   let { children } = $props();
 
@@ -25,6 +26,8 @@
 <svelte:window oncontextmenu={onContextMenu} />
 
 {@render children()}
+
+<UpdateDialog />
 
 <style>
   :global(:root) {

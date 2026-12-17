@@ -2,9 +2,12 @@
 # Builds the macOS download: a universal app (Apple Silicon and Intel), signed with the Developer ID
 # certificate in the keychain, in dist/PotteryRibs-mac.dmg, notarized by Apple and stapled.
 #
-# Needs once: a notarization keychain profile (default name "potteryribs", or NOTARY_PROFILE):
+# Arguments are passed on to `tauri build` (CI: --config for the updater archives).
+#
+# Notarization: locally a keychain profile (default name "potteryribs", or NOTARY_PROFILE), made once with
 #   xcrun notarytool store-credentials potteryribs --apple-id <apple id> --team-id <team id>
-# and the Rust targets aarch64-apple-darwin and x86_64-apple-darwin.
+# in CI an App Store Connect API key (NOTARY_KEY = path of the .p8, NOTARY_KEY_ID, NOTARY_ISSUER).
+# Needs the Rust targets aarch64-apple-darwin and x86_64-apple-darwin.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -18,7 +21,7 @@ fi
 echo "Signing as: $IDENTITY"
 
 # Tauri signs the app (hardened runtime, timestamp) when APPLE_SIGNING_IDENTITY is set
-APPLE_SIGNING_IDENTITY="$IDENTITY" npm run tauri build -- --target universal-apple-darwin --bundles app
+APPLE_SIGNING_IDENTITY="$IDENTITY" npm run tauri build -- --target universal-apple-darwin --bundles app "$@"
 APP=src-tauri/target/universal-apple-darwin/release/bundle/macos/PotteryRibs.app
 codesign --verify --deep --strict --verbose=1 "$APP"
 
@@ -33,7 +36,18 @@ rm -f "$DMG"
 hdiutil create -volname PotteryRibs -srcfolder "$STAGE" -ov -format UDZO "$DMG"
 codesign --sign "$IDENTITY" --timestamp "$DMG"
 
-xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait
+if [ -n "${NOTARY_KEY:-}" ]; then
+  AUTH=(--key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER")
+else
+  AUTH=(--keychain-profile "$PROFILE")
+fi
+xcrun notarytool submit "$DMG" "${AUTH[@]}" --wait --timeout 30m --output-format json | tee "$STAGE/notary.json"
+STATUS=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$STAGE/notary.json")
+if [ "$STATUS" != "Accepted" ]; then
+  ID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$STAGE/notary.json")
+  xcrun notarytool log "$ID" "${AUTH[@]}"
+  exit 1
+fi
 xcrun stapler staple "$DMG"
 spctl --assess --type open --context context:primary-signature --verbose "$DMG"
 echo "Ready: $DMG"
