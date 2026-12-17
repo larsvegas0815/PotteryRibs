@@ -300,6 +300,12 @@
     await loadCollections();
   }
 
+  /** All selected forms side by side in 3D, in the order they are shown here. */
+  function showTogether() {
+    const ids = shown.map((s) => s.form.id).filter((id) => selection.has(id));
+    if (ids.length) goto(`/together?db=${currentDb}&ids=${ids.join(',')}`);
+  }
+
   /** Sets the status of all selected forms; the selection stays. */
   async function setStatusSelected(status: FormStatus) {
     menu = null;
@@ -733,6 +739,7 @@
               </div>
             {/if}
           </div>
+          <button onclick={showTogether}>{$t('select.together')}</button>
           <button class="danger" onclick={deleteSelected}>{$t('common.delete')}</button>
           <div class="spacer"></div>
           <button class="link-btn" onclick={() => (selection = new Set())}>{$t('select.clear')}</button>
