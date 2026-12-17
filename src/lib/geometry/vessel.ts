@@ -124,6 +124,20 @@ export function stackOffset(p: Profile, samples = 300): number {
   return dy;
 }
 
+/**
+ * Radius of the inside wall at height y (the highest crossing, so a bulge below does not count),
+ * or null above the rim or below the floor.
+ */
+export function innerRadiusAt(p: Profile, y: number): number | null {
+  const inner = innerContour(p);
+  for (let j = inner.length - 1; j > 0; j--) {
+    const a = inner[j - 1], b = inner[j];
+    if ((a.y - y) * (b.y - y) > 0 || a.y === b.y) continue;
+    return a.r + ((b.r - a.r) * (y - a.y)) / (b.y - a.y);
+  }
+  return null;
+}
+
 /** Capacity of the finished piece filled to the rim, in ml. */
 export function capacityMl(p: Profile): number {
   const inner = innerContour(p);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   capacityMl,
+  innerRadiusAt,
   catmullRom,
   clayEstimate,
   crossSection,
@@ -144,6 +145,12 @@ describe('profile', () => {
 });
 
 describe('vessel', () => {
+  it('finds the inside radius at a height', () => {
+    const p = cylinder(50, 100);
+    expect(innerRadiusAt(p, 50)).toBeCloseTo(45, 1);
+    expect(innerRadiusAt(p, 150)).toBeNull();
+  });
+
   it('measures the capacity of a cylinder', () => {
     // inside: radius 45, from the 5 mm floor up to 100 mm
     expect(capacityMl(cylinder(50, 100))).toBeCloseTo((Math.PI * 45 * 45 * 95) / 1000, 1);

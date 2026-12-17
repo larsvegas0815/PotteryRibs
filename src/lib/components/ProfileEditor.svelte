@@ -4,6 +4,7 @@
   import { onMount } from 'svelte';
   import {
     crossSection,
+    innerRadiusAt,
     nearestOnWall,
     normalizeProfile,
     outerContour,
@@ -90,6 +91,23 @@
   const maxR = $derived(Math.max(...wall.map((q) => q.r), profile.foot.junction.r));
   const nodes = $derived(wallNodes(profile));
   const stackDy = $derived(showStack ? stackOffset(profile) : 0);
+
+  // fill line: the capacity is computed up to the rim; drawn as a pale wave just below it,
+  // wavy because the figure is an estimate
+  const fillLine = $derived.by(() => {
+    const amp = 1.6 * mmPerPx, wave = 16 * mmPerPx;
+    const y = profile.rim.y - amp - 1.5 * mmPerPx;
+    const r = innerRadiusAt(profile, y);
+    if (r === null || r < 4 * mmPerPx) return null;
+    const n = Math.max(8, Math.ceil((2 * r) / (2 * mmPerPx)));
+    const pts: string[] = [];
+    for (let k = 0; k <= n; k++) {
+      const x = -r + (2 * r * k) / n;
+      const dy = amp * Math.sin((2 * Math.PI * (x + r)) / wave);
+      pts.push(`${k ? 'L' : 'M'}${x.toFixed(2)} ${(-(y + dy)).toFixed(2)}`);
+    }
+    return pts.join(' ');
+  });
 
   const pathOf = (pts: Pt[], mirror = false, close = true) =>
     pts.map((q, i) => `${i ? 'L' : 'M'}${(mirror ? -q.r : q.r).toFixed(2)} ${(-q.y).toFixed(2)}`).join(' ') +
@@ -342,6 +360,10 @@
     <path d={pathOf(silhouette, true)} fill="var(--clay-side)" stroke="var(--clay-line)" stroke-width={1.5 * mmPerPx} />
     <path d={pathOf(section)} fill="var(--clay-cut)" stroke="var(--clay-line)" stroke-width={1.5 * mmPerPx} />
 
+    {#if fillLine}
+      <path d={fillLine} class="fill-line" stroke-width={1.5 * mmPerPx}><title>{$t('editor.fillLine')}</title></path>
+    {/if}
+
     {#if !readonly}
       <!-- wide invisible stroke: click on the wall to add a point (pointer only, values can be typed elsewhere) -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -523,6 +545,7 @@
     --axis: #b9ab98;
     --clay-side: #e9dccb;
     --clay-cut: #c99f78;
+    --fill-line: #4f8fbf;
     --clay-line: #7d5a3c;
     --dim: #6f6458;
     --handle: #ffffff;
@@ -560,6 +583,12 @@
     background: rgb(255 255 255 / 0.7);
     padding: 0.2rem 0.5rem;
     border-radius: 6px;
+  }
+  .fill-line {
+    fill: none;
+    stroke: var(--fill-line);
+    stroke-opacity: 0.5;
+    stroke-linecap: round;
   }
   .wall-hit {
     cursor: copy;
