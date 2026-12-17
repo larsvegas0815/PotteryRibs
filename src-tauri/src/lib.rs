@@ -139,13 +139,12 @@ impl Opener {
     }
 }
 
-/// Opens the files on a background thread, one after the other, and tells the frontend after each.
+/// Opens each file on its own background thread and tells the frontend when one is done, so a
+/// network drive that hangs (or waits for macOS to allow access) does not hold up local files.
 fn connect_in_background(app: AppHandle, openers: Vec<Opener>) {
-    if openers.is_empty() {
-        return;
-    }
-    std::thread::spawn(move || {
-        for o in openers {
+    for o in openers {
+        let app = app.clone();
+        std::thread::spawn(move || {
             let db = match o.open() {
                 Ok(db) => Some(db),
                 Err(e) => {
@@ -156,8 +155,8 @@ fn connect_in_background(app: AppHandle, openers: Vec<Opener>) {
             let state = app.state::<Mutex<Dbs>>();
             state.lock().expect("database mutex poisoned").finish_connect(o.id, db);
             let _ = app.emit("databases-changed", ());
-        }
-    });
+        });
+    }
 }
 
 type DbState<'a> = State<'a, Mutex<Dbs>>;
