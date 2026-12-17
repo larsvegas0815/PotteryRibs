@@ -1,6 +1,6 @@
 -- Exports one user's collections and forms from the old potteryribs.com database as JSON
 -- (input for scripts/import-legacy.ts). Read-only. Usage:
---   psql "$DATABASE_URL" -v username=tom -Atf scripts/export-legacy-user.sql > backups/tom.json
+--   psql "$DATABASE_URL" -v username=<username> -Atf scripts/export-legacy-user.sql > backups/<username>.json
 \set QUIET on
 BEGIN READ ONLY;
 SELECT json_build_object(

@@ -11,3 +11,6 @@ vite.config.ts.timestamp-*
 
 # database backups (contain other users and password hashes)
 /backups
+
+# release builds (scripts/release-mac.sh)
+/dist

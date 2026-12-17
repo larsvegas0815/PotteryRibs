@@ -2,14 +2,21 @@
 
 Desktop app (macOS, Windows; iPad/iPhone planned) for potters: design vessels in a 2D side view,
 manage them in collections, and export throwing ribs (3D print STL with optional bevel, laser SVG).
-Successor of the Django web app at potteryribs.com (repo `JackTheRibber`).
+
+**Download and description:** https://larsvegas0815.github.io/PotteryRibs/
+
+PotteryRibs used to be a web application at potteryribs.com. It became a desktop app because the
+forms potters design are a trade secret and do not belong in a database on the internet: here they
+stay in SQLite files that you keep yourself (on your computer or your NAS). No account, no server.
 
 ## Stack
 
-- **Tauri 2** shell, **Rust** backend: local SQLite database (`src-tauri/src/db.rs`)
+- **Tauri 2** shell, **Rust** backend: SQLite databases (`src-tauri/src/db.rs`), several open at once
+  (`src-tauri/src/lib.rs`)
 - **SvelteKit (SPA) + TypeScript** frontend
 - **Geometry core** in plain TypeScript, no UI dependencies (`src/lib/geometry`):
-  profile model, capacity and clay estimate, rib outline with bat locator, beveled rib mesh, STL and laser SVG export
+  profile model, capacity and clay estimate, rib outline with bat locator and hanging hole,
+  beveled rib mesh, STL and laser SVG export
 - i18n: English and German (`src/lib/i18n`)
 
 ## Development
@@ -24,16 +31,31 @@ npm run check          # svelte/TypeScript check
 cd src-tauri && cargo test   # database tests
 ```
 
-The app stores its database at the platform's app data directory
-(macOS: `~/Library/Application Support/com.potteryribs.app/potteryribs.sqlite3`).
+The app's own database is in the platform's app data directory
+(macOS: `~/Library/Application Support/com.potteryribs.app/potteryribs.sqlite3`); other database files
+can be opened from anywhere.
+
+## Release (macOS)
+
+`scripts/release-mac.sh` builds a universal app (Apple Silicon and Intel), signs it with the
+Developer ID certificate in the keychain, packs it into `dist/PotteryRibs-mac.dmg`, has Apple notarize
+it and staples the ticket. Notarization reads its credentials from a keychain profile, made once with
+
+```bash
+xcrun notarytool store-credentials potteryribs --apple-id <apple id> --team-id <team id>
+```
+
+The download page lives in the `gh-pages` branch and links to the latest release's
+`PotteryRibs-mac.dmg`.
 
 ## Geometry conventions
 
 - mm, fired (final) size; the wet size is derived from the shrinkage
 - right half of the side view: `r` = distance from the axis, `y` = height above the table
-- the wall is a smooth curve (centripetal Catmull-Rom) through points that lie on the curve,
-  from the foot junction up to the rim
-- the foot: junction (where wall and foot meet), foot ring, recess height, optional inner ring
+- the wall is a chain of cubic Bézier segments through on-curve points, from the foot junction up to
+  the rim; each point has two handles (missing handles fall back to centripetal Catmull-Rom)
+- the foot is given by its junction point (diameter and height); the foot ring is as thick as the
+  wall and the underside of the base is flush with the junction; height 0 is a flat base
 - the rib follows the full outer contour of the thrown piece and runs straight down below the foot junction
 
 ## Import from potteryribs.com
@@ -45,10 +67,14 @@ on-curve points to within 0.5 mm; the old cylindrical foot becomes a flat base w
 the old foot height. Repeating the import skips what is already there.
 
 ```bash
-psql "$DATABASE_URL" -v username=tom -Atf scripts/export-legacy-user.sql > backups/tom.json
+psql "$DATABASE_URL" -v username=<username> -Atf scripts/export-legacy-user.sql > backups/<username>.json
 npm run tauri dev   # once, so the app creates/migrates its database; then quit it
-npm run import-legacy -- backups/tom.json --dry-run
-npm run import-legacy -- backups/tom.json
+npm run import-legacy -- backups/<username>.json --dry-run
+npm run import-legacy -- backups/<username>.json
 ```
 
 `backups/` is not in git: it holds full database dumps with other users' data.
+
+## License
+
+GPL-3.0-or-later, see [LICENSE](LICENSE).

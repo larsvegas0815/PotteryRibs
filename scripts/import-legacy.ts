@@ -1,9 +1,9 @@
 // Imports collections and forms from the old potteryribs.com database into the app's database.
 //
 //   1. export one user's data (read-only):
-//        psql "$DATABASE_URL" -v username=tom -Atf scripts/export-legacy-user.sql > backups/tom.json
+//        psql "$DATABASE_URL" -v username=<username> -Atf scripts/export-legacy-user.sql > backups/<username>.json
 //   2. start the app once (creates and migrates its database), quit it
-//   3. npm run import-legacy -- backups/tom.json [--db <path>] [--dry-run]
+//   3. npm run import-legacy -- backups/<username>.json [--db <path>] [--dry-run]
 //
 // Can be repeated: collections and forms that were imported before (same old id) are skipped.
 

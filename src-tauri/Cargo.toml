@@ -3,6 +3,8 @@ name = "potteryribs"
 version = "0.1.0"
 description = "Design vessels and make pottery ribs"
 authors = ["Thomas Braun"]
+license = "GPL-3.0-or-later"
+repository = "https://github.com/larsvegas0815/PotteryRibs"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
