@@ -1,4 +1,4 @@
-import type { Foot, Node, Profile, Pt } from './types';
+import { FILL_GAP_DEFAULT, FILL_GAP_MAX, type Foot, type Node, type Profile, type Pt } from './types';
 import { catmullRom, cubicAt, sampleCubics, type Cubic } from './spline';
 import { dedupe } from './polygon';
 
@@ -11,6 +11,7 @@ export function defaultProfile(): Profile {
     foot: { junction: { r: 36, y: 6 } },
     wallThickness: 4,
     shrinkage: 15,
+    fillGap: FILL_GAP_DEFAULT,
   };
 }
 
@@ -34,6 +35,7 @@ export function normalizeProfile(p: Profile): Profile {
     foot,
     wallThickness: clamp(p.wallThickness, 1, 30),
     shrinkage: clamp(p.shrinkage, 0, 30),
+    fillGap: clamp(p.fillGap ?? FILL_GAP_DEFAULT, 0, FILL_GAP_MAX),
   };
 }
 

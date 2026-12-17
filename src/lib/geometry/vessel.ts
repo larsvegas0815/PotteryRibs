@@ -1,4 +1,4 @@
-import type { Profile, Pt } from './types';
+import { FILL_GAP_DEFAULT, FILL_GAP_MAX, type Profile, type Pt } from './types';
 import { offsetPolyline, removeLoops, revolvedVolume, lerp } from './polygon';
 import { baseHeight, outerContour, wallPolyline, wetProfile } from './profile';
 
@@ -124,24 +124,36 @@ export function stackOffset(p: Profile, samples = 300): number {
   return dy;
 }
 
-/**
- * Radius of the inside wall at height y (the highest crossing, so a bulge below does not count),
- * or null above the rim or below the floor.
- */
-export function innerRadiusAt(p: Profile, y: number): number | null {
-  const inner = innerContour(p);
-  for (let j = inner.length - 1; j > 0; j--) {
-    const a = inner[j - 1], b = inner[j];
-    if ((a.y - y) * (b.y - y) > 0 || a.y === b.y) continue;
-    return a.r + ((b.r - a.r) * (y - a.y)) / (b.y - a.y);
-  }
-  return null;
+/** Height the capacity is computed to: the fill gap below the rim. */
+export function fillLevel(p: Profile): number {
+  return p.rim.y - Math.min(Math.max(p.fillGap ?? FILL_GAP_DEFAULT, 0), FILL_GAP_MAX);
 }
 
-/** Capacity of the finished piece filled to the rim, in ml. */
-export function capacityMl(p: Profile): number {
+/**
+ * Inside contour from the axis at the floor up to where it first reaches the fill level; the
+ * last point lies on the water surface. Empty when the level is at or below the floor.
+ */
+export function filledContour(p: Profile): Pt[] {
   const inner = innerContour(p);
-  return revolvedVolume([...inner, { r: 0, y: p.rim.y }]) / 1000;
+  const L = fillLevel(p);
+  if (inner[0].y >= L) return [];
+  const out: Pt[] = [inner[0]];
+  for (let j = 1; j < inner.length; j++) {
+    const a = inner[j - 1], b = inner[j];
+    if (b.y >= L) {
+      out.push(b.y === a.y ? b : lerp(a, b, (L - a.y) / (b.y - a.y)));
+      return out;
+    }
+    out.push(b);
+  }
+  return out;
+}
+
+/** Capacity of the finished piece filled to the fill level (fill gap below the rim), in ml. */
+export function capacityMl(p: Profile): number {
+  const c = filledContour(p);
+  if (c.length < 2) return 0;
+  return revolvedVolume([...c, { r: 0, y: c[c.length - 1].y }]) / 1000;
 }
 
 export interface ClayOptions {

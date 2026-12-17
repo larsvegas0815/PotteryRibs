@@ -38,7 +38,12 @@ export interface Profile {
   wallThickness: number;
   /** Clay shrinkage from wet to fired, in percent. */
   shrinkage: number;
+  /** Fill level for the capacity: distance below the rim, mm (default FILL_GAP_DEFAULT). */
+  fillGap?: number;
 }
+
+export const FILL_GAP_DEFAULT = 15;
+export const FILL_GAP_MAX = 30;
 
 export type RibBevel = 'none' | 'right' | 'left';
 

@@ -31,7 +31,8 @@ const de: Messages = {
   'save.error': 'Nicht gespeichert',
 
   'editor.canvas': 'Seitenansicht des Gefäßes',
-  'editor.fillLine': 'Füllhöhe, bis zu der das Fassungsvermögen gerechnet ist (Schätzung)',
+  'editor.fillLine': 'Füllhöhe für das Fassungsvermögen (Schätzung) – ziehen zum Verstellen',
+  'editor.fillGap': '{d} mm unter dem Rand',
   'editor.addPoint': 'Punkt hinzufügen',
   'editor.point': 'Punkt auf der Wand',
   'editor.pointHint': 'Ziehen formt die Wand. Doppelklick oder Entf entfernt den Punkt.',

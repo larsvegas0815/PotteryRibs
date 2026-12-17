@@ -29,7 +29,8 @@ const en = {
   'save.error': 'Not saved',
 
   'editor.canvas': 'Side view of the vessel',
-  'editor.fillLine': 'Fill level the capacity is computed to (estimate)',
+  'editor.fillLine': 'Fill level for the capacity (estimate) – drag to adjust',
+  'editor.fillGap': '{d} mm below the rim',
   'editor.addPoint': 'Add a point',
   'editor.point': 'Point on the wall',
   'editor.pointHint': 'Drag to shape the wall. Double-click or Delete removes the point.',

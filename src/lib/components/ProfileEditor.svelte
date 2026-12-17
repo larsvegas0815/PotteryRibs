@@ -4,7 +4,9 @@
   import { onMount } from 'svelte';
   import {
     crossSection,
-    innerRadiusAt,
+    FILL_GAP_DEFAULT,
+    FILL_GAP_MAX,
+    filledContour,
     nearestOnWall,
     normalizeProfile,
     outerContour,
@@ -35,6 +37,7 @@
     | { kind: 'rim' }
     | { kind: 'wall'; i: number }
     | { kind: 'junction' }
+    | { kind: 'fill' }
     | { kind: 'handle'; k: number; side: 'in' | 'out' };
 
   let svg: SVGSVGElement;
@@ -92,21 +95,23 @@
   const nodes = $derived(wallNodes(profile));
   const stackDy = $derived(showStack ? stackOffset(profile) : 0);
 
-  // fill line: the capacity is computed up to the rim; drawn as a pale wave just below it,
-  // wavy because the figure is an estimate
+  // fill line: the level the capacity is computed to, a fill gap below the rim. Pale and wavy
+  // because the figure is an estimate; it can be dragged up and down.
+  const fillGap = $derived(profile.fillGap ?? FILL_GAP_DEFAULT);
   const fillLine = $derived.by(() => {
+    const c = filledContour(profile);
+    if (c.length < 2) return null;
+    const { r, y } = c[c.length - 1];
+    if (r < 4 * mmPerPx) return null;
     const amp = 1.6 * mmPerPx, wave = 16 * mmPerPx;
-    const y = profile.rim.y - amp - 1.5 * mmPerPx;
-    const r = innerRadiusAt(profile, y);
-    if (r === null || r < 4 * mmPerPx) return null;
-    const n = Math.max(8, Math.ceil((2 * r) / (2 * mmPerPx)));
+    const n = Math.max(8, Math.ceil(r / mmPerPx));
     const pts: string[] = [];
     for (let k = 0; k <= n; k++) {
       const x = -r + (2 * r * k) / n;
       const dy = amp * Math.sin((2 * Math.PI * (x + r)) / wave);
       pts.push(`${k ? 'L' : 'M'}${x.toFixed(2)} ${(-(y + dy)).toFixed(2)}`);
     }
-    return pts.join(' ');
+    return { d: pts.join(' '), r, y };
   });
 
   const pathOf = (pts: Pt[], mirror = false, close = true) =>
@@ -171,6 +176,10 @@
         n[key] = h;
         if (e.altKey) n.corner = true;
         else if (!n.corner) alignOpposite(n, key, other);
+        break;
+      }
+      case 'fill': {
+        p.fillGap = Math.min(FILL_GAP_MAX, Math.max(0, snap(p.rim.y - pos.y)));
         break;
       }
       case 'junction': {
@@ -361,7 +370,12 @@
     <path d={pathOf(section)} fill="var(--clay-cut)" stroke="var(--clay-line)" stroke-width={1.5 * mmPerPx} />
 
     {#if fillLine}
-      <path d={fillLine} class="fill-line" stroke-width={1.5 * mmPerPx}><title>{$t('editor.fillLine')}</title></path>
+      <path d={fillLine.d} class="fill-line" stroke-width={1.5 * mmPerPx} />
+      {#if drag?.target.kind === 'fill'}
+        <text class="fill-label" x={-fillLine.r + 3 * mmPerPx} y={-fillLine.y - 5 * mmPerPx} font-size={fontSize * 0.9}
+          >{$t('editor.fillGap', { d: fmtNum(fillGap, 1) })}</text
+        >
+      {/if}
     {/if}
 
     {#if !readonly}
@@ -379,6 +393,25 @@
         tabindex="-1"
         aria-label={$t('editor.addPoint')}
       />
+    {/if}
+
+    {#if fillLine && !readonly}
+      <line
+        x1={-fillLine.r}
+        x2={fillLine.r}
+        y1={-fillLine.y}
+        y2={-fillLine.y}
+        class="fill-hit"
+        stroke="transparent"
+        stroke-width={handleR * 1.6}
+        onpointerdown={(e) => startDrag(e, { kind: 'fill' })}
+        role="slider"
+        tabindex="-1"
+        aria-valuemin={0}
+        aria-valuemax={FILL_GAP_MAX}
+        aria-valuenow={fillGap}
+        aria-label={$t('editor.fillLine')}
+      ><title>{$t('editor.fillLine')}</title></line>
     {/if}
 
     <!-- dimensions -->
@@ -589,6 +622,14 @@
     stroke: var(--fill-line);
     stroke-opacity: 0.5;
     stroke-linecap: round;
+  }
+  .fill-hit {
+    cursor: ns-resize;
+  }
+  .fill-label {
+    fill: var(--fill-line);
+    pointer-events: none;
+    user-select: none;
   }
   .wall-hit {
     cursor: copy;
