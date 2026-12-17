@@ -19,9 +19,12 @@ export function ribTriangles(shape: RibShape, thickness: number, bevel: 'none' |
 }
 
 function circle(c: { x: number; y: number; r: number }, n: number): XY[] {
+  // turned by half a step: no vertex on the horizontal or vertical through the centre, where the
+  // ring's hole would line up with the rib's top and back edge and confuse the triangulation
+  const a = (i: number) => (2 * Math.PI * (i + 0.5)) / n;
   return Array.from({ length: n }, (_, i) => ({
-    x: c.x + c.r * Math.cos((2 * Math.PI * i) / n),
-    y: c.y + c.r * Math.sin((2 * Math.PI * i) / n),
+    x: c.x + c.r * Math.cos(a(i)),
+    y: c.y + c.r * Math.sin(a(i)),
   }));
 }
 

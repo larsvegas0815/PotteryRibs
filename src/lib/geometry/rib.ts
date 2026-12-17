@@ -16,12 +16,11 @@ export const BAT_LOCATOR_MARGIN = 30;
 export const RIB_MIN_WIDTH = 70;
 /**
  * Hanging ring: a round lug on the upper back corner with a hole in it, outside the rib body, so it
- * works at any rib height. Its centre sits RING_OFFSET diagonally outside the corner, far enough
- * that the hole does not cut into the rib.
+ * works at any rib height. Its centre (and the hole's) sits on the corner itself.
  */
 export const HOLE_DIAMETER = 8;
 export const RING_RADIUS = 8;
-export const RING_OFFSET = 3.5;
+export const RING_OFFSET = 0;
 /** points on the ring's arc */
 const RING_STEPS = 48;
 

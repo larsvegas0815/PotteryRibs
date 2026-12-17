@@ -376,12 +376,11 @@ describe('hanging ring', () => {
   it('is on by default and sits outside the upper back corner', () => {
     expect(defaultRibSettings().hole).toBe(true);
     const s = ribShape(defaultProfile(), defaultRibSettings());
-    expect(s.hole).toEqual({ x: s.width + 3.5, y: s.height + 3.5, r: 4 });
-    // the hole does not cut into the rib body
-    expect(Math.hypot(s.hole!.x - s.width, s.hole!.y - s.height)).toBeGreaterThan(s.hole!.r);
-    // the ring sticks out by offset + radius
-    expect(Math.max(...s.outline.map((q) => q.x))).toBeCloseTo(s.width + 11.5, 1);
-    expect(Math.max(...s.outline.map((q) => q.y))).toBeCloseTo(s.height + 11.5, 1);
+    // the hole's centre is where the top and the back edge meet
+    expect(s.hole).toEqual({ x: s.width, y: s.height, r: 4 });
+    // the ring sticks out by its radius
+    expect(Math.max(...s.outline.map((q) => q.x))).toBeCloseTo(s.width + 8, 1);
+    expect(Math.max(...s.outline.map((q) => q.y))).toBeCloseTo(s.height + 8, 1);
   });
 
   it('is printed as a ring with a hole through it', () => {
@@ -406,7 +405,7 @@ describe('hanging ring', () => {
     const svg = ribLaserSvg(s, { labels: [] });
     expect(svg).toContain('<circle id="hole"');
     const w = Number(/width="([\d.]+)mm"/.exec(svg)![1]);
-    expect(w).toBeGreaterThan(s.width + 11.5);
+    expect(w).toBeGreaterThan(s.width + 8);
   });
 
   it('works on very low ribs too', () => {
