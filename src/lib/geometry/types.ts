@@ -40,6 +40,43 @@ export interface Profile {
   shrinkage: number;
   /** Fill level for the capacity: distance below the rim, mm (default FILL_GAP_DEFAULT). */
   fillGap?: number;
+  /** pulled or extruded handle on the right side (missing in older documents) */
+  handle?: Handle;
+}
+
+export type HandleSectionKind = 'oval' | 'rounded' | 'curved' | 'free';
+export type DieShape = 'round' | 'square';
+
+/**
+ * Handle in the plane of the side view, on the right of the vessel. Its centre line runs from the
+ * upper attachment on the outer wall through the free points down to the lower attachment.
+ */
+export interface Handle {
+  enabled: boolean;
+  /** heights of the attachments on the outer wall (the radius follows the wall) */
+  top: number;
+  bottom: number;
+  /** Bézier handle (relative) leaving the upper attachment, and arriving at the lower one */
+  topOut?: Pt;
+  bottomIn?: Pt;
+  /** on-curve points of the centre line between the attachments, top to bottom (at least one) */
+  points: Node[];
+  section: HandleSectionKind;
+  /** size of the cross-section: across the handle (seen from the front) and in the side view */
+  width: number;
+  thickness: number;
+  /** curved section: how far the strap bends, −1 … 1, positive bulges away from the vessel */
+  curve: number;
+  /** square section: corner radius in percent, 100 = half the smaller of width and thickness */
+  corner: number;
+  /**
+   * Free cross-section, mirrored left/right: the right half from the centre line at the outer side
+   * round to the centre line at the side towards the vessel. r across, y outwards, in units of half
+   * the width / thickness (the whole outline fills −1 … 1). First and last point lie on r = 0.
+   */
+  freeHalf: Pt[];
+  /** die plate for the clay extruder: diameter (round) or width × height (square) */
+  die: { shape: DieShape; size: number; height: number; thickness: number };
 }
 
 export const FILL_GAP_DEFAULT = 10;

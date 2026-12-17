@@ -10,6 +10,18 @@
   import {
     capacityMl,
     clayEstimate,
+    DEFAULT_CLAY,
+    defaultHandle,
+    diePlate,
+    dieTriangles,
+    DIE_SHAPES,
+    formerTriangles,
+    HANDLE_SECTIONS,
+    handleLength,
+    sectionArea,
+    sectionSvg,
+    wetProfile,
+    type Handle,
     normalizeProfile,
     ribLaserSvg,
     ribShape,
@@ -23,6 +35,7 @@
   } from '$lib/geometry';
   import ProfileEditor from '$lib/components/ProfileEditor.svelte';
   import Preview3D from '$lib/components/Preview3D.svelte';
+  import HandleSection from '$lib/components/HandleSection.svelte';
 
   const id = $derived(Number(page.params.id));
   /** database the form is in (query ?db=, 0 = the app's own) */
@@ -37,7 +50,11 @@
   let error = $state<string | null>(null);
   let message = $state<string | null>(null);
   let slicers = $state<Slicer[] | null>(null);
-  let slicerMenu = $state(false);
+  /** which STL's slicer menu is open */
+  type StlKind = 'rib' | 'former' | 'die';
+  let slicerMenu = $state<StlKind | null>(null);
+  /** where the last export message is shown */
+  let messageAt = $state<'rib' | 'handle'>('rib');
   let history = $state.raw<History<FormDoc> | null>(null);
   let historyTick = $state(0); // makes canUndo/canRedo reactive
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -186,6 +203,42 @@
 
   const rib = $derived(doc ? ribShape(doc.profile, doc.rib) : null);
 
+  // ---- handle ----
+
+  const handleFigures = $derived.by(() => {
+    const p = doc?.profile;
+    if (!p?.handle?.enabled) return null;
+    const wet = wetProfile(p);
+    const length = handleLength(wet, wet.handle!);
+    const volumeCm3 = (sectionArea(wet.handle!) * length) / 1000;
+    return {
+      length,
+      clay: volumeCm3 * DEFAULT_CLAY.density * (1 + DEFAULT_CLAY.allowance),
+      die: diePlate(p),
+      wetWidth: wet.handle!.width,
+      wetThickness: wet.handle!.thickness,
+    };
+  });
+
+  function setHandleEnabled(on: boolean) {
+    edit((d) => {
+      if (d.profile.handle) d.profile.handle.enabled = on;
+      else if (on) d.profile.handle = defaultHandle(d.profile);
+    });
+  }
+
+  /** Live changes from the section editor (normalized when the gesture ends). */
+  function setHandle(h: Handle) {
+    if (doc) doc.profile.handle = h;
+  }
+
+  async function exportHandleSvg() {
+    if (!doc || !form || !figures) return;
+    const svg = sectionSvg(doc.profile);
+    const name = `${fileBase(form.name, figures.diameter, figures.height)}-${$t('handle.fileSuffix.section')}.svg`;
+    if (svg && (await saveFile(name, svg, { name: 'SVG', ext: 'svg' }))) flash($t('export.saved'), 'handle');
+  }
+
   const labels = $derived.by(() => {
     if (!form || !figures) return [];
     const collection = collections.find((c) => form!.collectionIds.includes(c.id));
@@ -203,29 +256,42 @@
 
   // ---- export ----
 
-  async function exportStl() {
-    const stl = stlData();
+  async function exportStl(kind: StlKind) {
+    const stl = stlData(kind);
     if (!stl) return;
-    if (await saveFile(stl.name, stl.data, { name: 'STL', ext: 'stl' })) flash($t('export.saved'));
+    if (await saveFile(stl.name, stl.data, { name: 'STL', ext: 'stl' })) flash($t('export.saved'), where(kind));
   }
 
-  function stlData() {
+  const where = (kind: StlKind) => (kind === 'rib' ? 'rib' : 'handle');
+
+  /** The STL of the rib, the handle former or the die plate, with its file name. */
+  function stlData(kind: StlKind) {
     if (!doc || !rib || !form || !figures) return null;
-    return {
-      name: `${fileBase(form.name, figures.diameter, figures.height)}-${$t('export.fileSuffix')}.stl`,
-      data: toBinaryStl(ribTriangles(rib, doc.rib.thickness, doc.rib.bevel), `PotteryRibs ${form.name}`),
-    };
+    const base = fileBase(form.name, figures.diameter, figures.height);
+    const header = `PotteryRibs ${form.name}`;
+    if (kind === 'rib') {
+      return {
+        name: `${base}-${$t('export.fileSuffix')}.stl`,
+        data: toBinaryStl(ribTriangles(rib, doc.rib.thickness, doc.rib.bevel), header),
+      };
+    }
+    const tri = kind === 'former' ? formerTriangles(doc.profile) : dieTriangles(doc.profile);
+    if (!tri) {
+      flash($t('handle.noFormer'), 'handle');
+      return null;
+    }
+    return { name: `${base}-${$t(`handle.fileSuffix.${kind}`)}.stl`, data: toBinaryStl(tri, header) };
   }
 
-  async function sendToSlicer(s: Slicer) {
-    slicerMenu = false;
-    const stl = stlData();
+  async function sendToSlicer(kind: StlKind, s: Slicer) {
+    slicerMenu = null;
+    const stl = stlData(kind);
     if (!stl) return;
     try {
       await api.openInSlicer(s.id, stl.name, stl.data);
-      flash($t('export.opened', { name: s.name }));
+      flash($t('export.opened', { name: s.name }), where(kind));
     } catch (e) {
-      flash($t('common.error', { message: String(e) }));
+      flash($t('common.error', { message: String(e) }), where(kind));
     }
   }
 
@@ -236,8 +302,9 @@
       flash($t('export.saved'));
   }
 
-  function flash(text: string) {
+  function flash(text: string, at: 'rib' | 'handle' = 'rib') {
     message = text;
+    messageAt = at;
     setTimeout(() => (message = null), 2500);
   }
 
@@ -254,7 +321,7 @@
 
 <svelte:window
   onkeydown={onKey}
-  onpointerdown={(e) => slicerMenu && !(e.target as HTMLElement).closest(".split") && (slicerMenu = false)}
+  onpointerdown={(e) => slicerMenu && !(e.target as HTMLElement).closest(".split") && (slicerMenu = null)}
 />
 
 {#if error}
@@ -347,6 +414,85 @@
         </details>
 
         <details open>
+          <summary>{$t('handle.title')}</summary>
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={!!doc.profile.handle?.enabled}
+              disabled={readonly}
+              onchange={(e) => setHandleEnabled(e.currentTarget.checked)}
+            />
+            {$t('handle.enabled')}
+          </label>
+          {#if doc.profile.handle?.enabled && handleFigures}
+            {@const h = doc.profile.handle}
+            <div class="segmented">
+              {#each HANDLE_SECTIONS as k (k)}
+                <button class:active={h.section === k} disabled={readonly} onclick={() => edit((d) => (d.profile.handle!.section = k))}>
+                  {$t(`handle.section.${k}`)}
+                </button>
+              {/each}
+            </div>
+            <HandleSection handle={h} {readonly} onchange={setHandle} oncommit={commit} />
+            {@render numberRow($t('handle.width'), h.width, 3, 80, 0.5, (v) => (doc!.profile.handle!.width = v))}
+            {@render numberRow($t('handle.thickness'), h.thickness, 2, 40, 0.5, (v) => (doc!.profile.handle!.thickness = v))}
+            {#if h.section === 'rounded'}
+              {@render numberRow($t('handle.corner'), h.corner, 0, 100, 5, (v) => (doc!.profile.handle!.corner = v), '%')}
+            {/if}
+            {#if h.section === 'curved'}
+              <label class="row">
+                {$t('handle.curve')}
+                <input
+                  class="slider"
+                  type="range"
+                  min="-1"
+                  max="1"
+                  step="0.05"
+                  value={h.curve}
+                  disabled={readonly}
+                  oninput={(e) => setHandle({ ...h, curve: parseFloat(e.currentTarget.value) })}
+                  onchange={() => commit()}
+                  ondblclick={() => edit((d) => (d.profile.handle!.curve = 0))}
+                  title={$t('handle.curveHint')}
+                />
+              </label>
+            {/if}
+            <p class="muted small">
+              {$t('handle.wet', {
+                w: fmtNum(handleFigures.wetWidth, 1),
+                t: fmtNum(handleFigures.wetThickness, 1),
+                l: fmtNum(Math.round(handleFigures.length)),
+                g: fmtNum(Math.round(handleFigures.clay / 5) * 5),
+              })}
+            </p>
+            <p class="subhead">{$t('handle.die')}</p>
+            <div class="segmented">
+              {#each DIE_SHAPES as k (k)}
+                <button class:active={h.die.shape === k} disabled={readonly} onclick={() => edit((d) => (d.profile.handle!.die.shape = k))}>
+                  {$t(`handle.die.${k}`)}
+                </button>
+              {/each}
+            </div>
+            {@render numberRow($t(h.die.shape === 'round' ? 'handle.die.diameter' : 'handle.die.width'), h.die.size, 20, 300, 1, (v) => (doc!.profile.handle!.die.size = v))}
+            {#if h.die.shape === 'square'}
+              {@render numberRow($t('handle.die.height'), h.die.height, 20, 300, 1, (v) => (doc!.profile.handle!.die.height = v))}
+            {/if}
+            {@render numberRow($t('handle.die.thickness'), h.die.thickness, 1, 30, 0.5, (v) => (doc!.profile.handle!.die.thickness = v))}
+            {#if handleFigures.die && !handleFigures.die.fits}
+              <p class="warning">{$t('handle.die.tooSmall')}</p>
+            {/if}
+            <div class="buttons">
+              {@render stlButton('former', $t('handle.export.former'))}
+              {@render stlButton('die', $t('handle.export.die'))}
+            </div>
+            <div class="buttons">
+              <button onclick={exportHandleSvg}>{$t('handle.export.section')}</button>
+            </div>
+            {#if message && messageAt === 'handle'}<p class="flash">{message}</p>{/if}
+          {/if}
+        </details>
+
+        <details open>
           <summary>{$t('rib.title')}</summary>
           <div class="rib-preview">{@html ribPreview}</div>
           {#if rib.warnings.includes('batTooSmall')}
@@ -378,28 +524,10 @@
           {@render numberRow($t('rib.thickness'), doc.rib.thickness, 1, 12, 0.5, (v) => (doc!.rib.thickness = v))}
           <p class="muted small">{$t('rib.size', { w: fmtNum(rib.width), h: fmtNum(rib.height, 0) })}</p>
           <div class="buttons">
-            <div class="split">
-              <button class="primary" onclick={exportStl}>{$t('export.stl')}</button>
-              <button
-                class="primary arrow"
-                onclick={() => (slicerMenu = !slicerMenu)}
-                title={$t('export.slicers')}
-                aria-label={$t('export.slicers')}
-                aria-expanded={slicerMenu}>▾</button
-              >
-              {#if slicerMenu}
-                <div class="menu" role="menu">
-                  {#each slicers ?? [] as s (s.id)}
-                    <button role="menuitem" onclick={() => sendToSlicer(s)}>{$t('export.openIn', { name: s.name })}</button>
-                  {:else}
-                    <p class="muted small">{$t('export.noSlicer')}</p>
-                  {/each}
-                </div>
-              {/if}
-            </div>
+            {@render stlButton('rib', $t('export.stl'))}
             <button class="primary" onclick={exportSvg}>{$t('export.svg')}</button>
           </div>
-          {#if message}<p class="flash">{message}</p>{/if}
+          {#if message && messageAt === 'rib'}<p class="flash">{message}</p>{/if}
         </details>
 
         <details>
@@ -426,6 +554,28 @@
     </div>
   </div>
 {/if}
+
+{#snippet stlButton(kind: StlKind, label: string)}
+  <div class="split">
+    <button class="primary" onclick={() => exportStl(kind)}>{label}</button>
+    <button
+      class="primary arrow"
+      onclick={() => (slicerMenu = slicerMenu === kind ? null : kind)}
+      title={$t('export.slicers')}
+      aria-label={$t('export.slicers')}
+      aria-expanded={slicerMenu === kind}>▾</button
+    >
+    {#if slicerMenu === kind}
+      <div class="menu" role="menu">
+        {#each slicers ?? [] as s (s.id)}
+          <button role="menuitem" onclick={() => sendToSlicer(kind, s)}>{$t('export.openIn', { name: s.name })}</button>
+        {:else}
+          <p class="muted small">{$t('export.noSlicer')}</p>
+        {/each}
+      </div>
+    {/if}
+  </div>
+{/snippet}
 
 {#snippet numberRow(label: string, value: number, min: number, max: number, step: number, set: (v: number) => void, unit = 'mm')}
   <label class="row">
@@ -524,8 +674,21 @@
     background: var(--panel);
     padding: 0.75rem 1rem 2rem;
   }
+  /* the 3D preview stays at the top while the panel scrolls */
   .preview {
     height: 260px;
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    margin: -0.75rem -1rem 0;
+    padding: 0.75rem 1rem 0.5rem;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    box-sizing: content-box;
+  }
+  .slider {
+    flex: 1;
+    max-width: 11rem;
   }
   .figures {
     display: grid;
@@ -682,5 +845,10 @@
   }
   .small {
     font-size: 0.82rem;
+  }
+  .subhead {
+    margin: 0.8rem 0 0.2rem;
+    font-size: 0.88rem;
+    font-weight: 600;
   }
 </style>

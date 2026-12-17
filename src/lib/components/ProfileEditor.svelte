@@ -7,6 +7,10 @@
     FILL_GAP_DEFAULT,
     maxFillGap,
     filledContour,
+    handleBand,
+    handleCenterline,
+    handleNodes,
+    splitHandle,
     nearestOnWall,
     normalizeProfile,
     outerContour,
@@ -38,6 +42,9 @@
     | { kind: 'wall'; i: number }
     | { kind: 'junction' }
     | { kind: 'fill' }
+    | { kind: 'attach'; which: 'top' | 'bottom' }
+    | { kind: 'hpoint'; i: number }
+    | { kind: 'htangent'; k: number; side: 'in' | 'out' }
     | { kind: 'handle'; k: number; side: 'in' | 'out' };
 
   let svg: SVGSVGElement;
@@ -46,6 +53,8 @@
   let drag = $state<{ target: Target; start: Profile } | null>(null);
   /** selected on-curve point, index into wallNodes (0 = foot junction, last = rim): its handles are shown */
   let selected = $state<number | null>(null);
+  /** selected point of the handle, index into handleNodes (0 = upper attachment, last = lower) */
+  let hSelected = $state<number | null>(null);
   let showStack = $state(false);
   type DimField = 'height' | 'diameter' | 'footDiameter' | 'footHeight';
   let editing = $state<{ what: DimField; value: string; x: number; y: number } | null>(null);
@@ -54,6 +63,7 @@
 
   function fit(p: Profile) {
     const pts = outerContour(p, 12);
+    if (p.handle?.enabled) pts.push(...handleBand(p, p.handle));
     const maxR = Math.max(...pts.map((q) => q.r), 20);
     const h = Math.max(p.rim.y, 20);
     // room to drag the vessel bigger, and for the dimension lines
@@ -94,6 +104,10 @@
   const maxR = $derived(Math.max(...wall.map((q) => q.r), profile.foot.junction.r));
   const nodes = $derived(wallNodes(profile));
   const stackDy = $derived(showStack ? stackOffset(profile) : 0);
+  const handle = $derived(profile.handle?.enabled ? profile.handle : null);
+  const handleShape = $derived(handle ? handleBand(profile, handle) : null);
+  const handleLine = $derived(handle ? handleCenterline(profile, handle) : null);
+  const attachments = $derived(handle ? handleNodes(profile, handle) : null);
 
   // fill line: the level the capacity is computed to, a fill gap below the rim. Pale and wavy
   // because the figure is an estimate; it can be dragged up and down.
@@ -129,13 +143,40 @@
 
   const snap = (v: number) => Math.round(v * 2) / 2;
 
+  /**
+   * Last press on a point: a second press on the same one soon after is a double-click. (The
+   * browser's dblclick goes to the svg, which captures the pointer, not to the point.)
+   */
+  let lastPress: { key: string; time: number } | null = null;
+
+  function doubleClick(target: Target) {
+    if (target.kind === 'wall') removePoint(target.i);
+    else if (target.kind === 'hpoint') removeHandlePoint(target.i);
+    else if (target.kind === 'handle') smoothNode(target.k, target.side);
+    else if (target.kind === 'htangent') smoothHandlePoint(target.k, target.side);
+  }
+
   function startDrag(e: PointerEvent, target: Target) {
     if (readonly) return;
     e.stopPropagation();
     e.preventDefault();
+    const key = JSON.stringify(target), now = performance.now();
+    if (lastPress && lastPress.key === key && now - lastPress.time < 450) {
+      lastPress = null;
+      doubleClick(target);
+      return;
+    }
+    lastPress = { key, time: now };
     svg.setPointerCapture(e.pointerId);
     frozenView = view;
     drag = { target, start: structuredClone($state.snapshot(profile)) as Profile };
+    if (target.kind === 'attach' || target.kind === 'hpoint' || target.kind === 'htangent') {
+      selected = null;
+      if (target.kind === 'attach') hSelected = target.which === 'top' ? 0 : (profile.handle?.points.length ?? 0) + 1;
+      else if (target.kind === 'hpoint') hSelected = target.i + 1;
+      return;
+    }
+    hSelected = null;
     if (target.kind === 'wall') selected = target.i + 1;
     else if (target.kind === 'junction') selected = 0;
     else if (target.kind === 'rim') selected = profile.wall.length + 1;
@@ -180,6 +221,32 @@
       }
       case 'fill': {
         p.fillGap = Math.min(maxFillGap(p), Math.max(0, snap(p.rim.y - pos.y)));
+        break;
+      }
+      case 'attach': {
+        // the attachments slide along the wall: only the height changes
+        if (p.handle) p.handle[drag.target.which] = snap(pos.y);
+        break;
+      }
+      case 'hpoint': {
+        if (p.handle) p.handle.points[drag.target.i] = { ...p.handle.points[drag.target.i], r: snap(pos.r), y: snap(pos.y) };
+        break;
+      }
+      case 'htangent': {
+        const h = p.handle;
+        if (!h) break;
+        const { k, side } = drag.target;
+        const n = handleNodes(p, h)[k];
+        const v = { r: pos.r - n.r, y: pos.y - n.y };
+        if (k === 0) h.topOut = v;
+        else if (k === h.points.length + 1) h.bottomIn = v;
+        else {
+          const q = h.points[k - 1];
+          const key = side === 'in' ? 'hin' : 'hout';
+          q[key] = v;
+          if (e.altKey) q.corner = true;
+          else if (!q.corner) alignOpposite(q, key, side === 'in' ? 'hout' : 'hin');
+        }
         break;
       }
       case 'junction': {
@@ -233,6 +300,41 @@
     oncommit();
   }
 
+  /** Click on the handle: new point on its centre line, without changing the curve. */
+  function addHandlePoint(e: MouseEvent) {
+    if (readonly || !profile.handle) return;
+    const p = structuredClone($state.snapshot(profile)) as Profile;
+    const s = splitHandle(p, p.handle!, toMm(e));
+    if (!s) return;
+    p.handle = s.handle;
+    selected = null;
+    hSelected = s.index + 1;
+    onchange(normalizeProfile(p));
+    oncommit();
+  }
+
+  /** Double-click on a handle point removes it; at least one stays. */
+  function removeHandlePoint(i: number) {
+    if (readonly || !profile.handle || profile.handle.points.length < 2) return;
+    const p = structuredClone($state.snapshot(profile)) as Profile;
+    p.handle!.points.splice(i, 1);
+    hSelected = null;
+    onchange(normalizeProfile(p));
+    oncommit();
+  }
+
+  /** Double-click on a tangent end of a handle point: the point becomes smooth again. */
+  function smoothHandlePoint(k: number, side: 'in' | 'out') {
+    const h0 = profile.handle;
+    if (readonly || !h0 || k < 1 || k > h0.points.length) return;
+    const p = structuredClone($state.snapshot(profile)) as Profile;
+    const q = p.handle!.points[k - 1];
+    delete q.corner;
+    alignOpposite(q, side === 'in' ? 'hin' : 'hout', side === 'in' ? 'hout' : 'hin');
+    onchange(normalizeProfile(p));
+    oncommit();
+  }
+
   function removePoint(i: number) {
     if (readonly) return;
     const p = structuredClone($state.snapshot(profile)) as Profile;
@@ -243,9 +345,17 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (editing || selected === null) return;
+    if (editing) return;
     const el = e.target as HTMLElement;
     if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return;
+    if (hSelected !== null && profile.handle) {
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        if (hSelected > 0 && hSelected <= profile.handle.points.length) removeHandlePoint(hSelected - 1);
+      } else if (e.key === 'Escape') hSelected = null;
+      return;
+    }
+    if (selected === null) return;
     if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
       // only wall points can go, not the foot or the rim
@@ -330,7 +440,7 @@
     onpointermove={onMove}
     onpointerup={endDrag}
     onpointercancel={endDrag}
-    onpointerdown={() => (selected = null)}
+    onpointerdown={() => ((selected = null), (hSelected = null))}
     class:dragging={drag !== null}
     role="application"
     aria-label={$t('editor.canvas')}
@@ -367,6 +477,10 @@
 
     <!-- left: silhouette, right: cross-section -->
     <path d={pathOf(silhouette, true)} fill="var(--clay-side)" stroke="var(--clay-line)" stroke-width={1.5 * mmPerPx} />
+    {#if handleShape}
+      <!-- the handle is cut in the same plane; the wall drawn over it hides its ends -->
+      <path d={pathOf(handleShape)} fill="var(--clay-cut)" stroke="var(--clay-line)" stroke-width={1.5 * mmPerPx} />
+    {/if}
     <path d={pathOf(section)} fill="var(--clay-cut)" stroke="var(--clay-line)" stroke-width={1.5 * mmPerPx} />
 
     {#if fillLine}
@@ -393,6 +507,22 @@
         tabindex="-1"
         aria-label={$t('editor.addPoint')}
       />
+    {/if}
+
+    {#if handleLine && !readonly}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <path
+        d={pathOf(handleLine, false, false)}
+        fill="none"
+        stroke="transparent"
+        stroke-width={Math.max(handleR * 2, handle?.thickness ?? 0)}
+        class="wall-hit"
+        onclick={addHandlePoint}
+        onpointerdown={(e) => e.stopPropagation()}
+        role="button"
+        tabindex="-1"
+        aria-label={$t('editor.addHandlePoint')}
+      ><title>{$t('editor.addHandlePoint')}</title></path>
     {/if}
 
     {#if fillLine && !readonly}
@@ -493,12 +623,61 @@
                 class="handle tangent-end"
                 class:corner={n.corner}
                 onpointerdown={(e) => startDrag(e, { kind: 'handle', k: selected!, side })}
-                ondblclick={() => smoothNode(selected!, side)}
                 role="button"
                 tabindex="-1"
                 aria-label={$t('editor.tangent')}
               ><title>{$t('editor.tangentHint')}</title></circle>
             {/if}
+          {/each}
+        {/if}
+        {#if handle && attachments && hSelected !== null && attachments[hSelected]}
+          {@const n = attachments[hSelected]}
+          {#each [['in', n.hin], ['out', n.hout]] as const as [side, h] (side)}
+            {#if h}
+              <line class="tangent" x1={n.r} y1={-n.y} x2={n.r + h.r} y2={-n.y - h.y} />
+              <circle
+                cx={n.r + h.r}
+                cy={-n.y - h.y}
+                r={handleR * 0.6}
+                class="handle tangent-end"
+                class:corner={n.corner}
+                onpointerdown={(e) => startDrag(e, { kind: 'htangent', k: hSelected!, side })}
+                role="button"
+                tabindex="-1"
+                aria-label={$t('editor.tangent')}
+              ><title>{$t(hSelected === 0 || hSelected === attachments.length - 1 ? 'editor.handleAngleHint' : 'editor.tangentHint')}</title></circle>
+            {/if}
+          {/each}
+        {/if}
+        {#if handle && attachments}
+          {#each ['top', 'bottom'] as const as which, k (which)}
+            {@const a = attachments[k === 0 ? 0 : attachments.length - 1]}
+            <rect
+              x={a.r - handleR * 0.75}
+              y={-a.y - handleR * 0.75}
+              width={handleR * 1.5}
+              height={handleR * 1.5}
+              transform="rotate(45 {a.r} {-a.y})"
+              class="handle attach"
+              class:selected={hSelected === (k === 0 ? 0 : attachments.length - 1)}
+              onpointerdown={(e) => startDrag(e, { kind: 'attach', which })}
+              role="button"
+              tabindex="-1"
+              aria-label={$t('editor.handleAttach')}
+            ><title>{$t('editor.handleAttachHint')}</title></rect>
+          {/each}
+          {#each handle.points as q, i (i)}
+            <circle
+              cx={q.r}
+              cy={-q.y}
+              r={handleR * 0.85}
+              class="handle hpoint"
+              class:selected={hSelected === i + 1}
+              onpointerdown={(e) => startDrag(e, { kind: 'hpoint', i })}
+              role="button"
+              tabindex="-1"
+              aria-label={$t('editor.handlePoint')}
+            ><title>{$t('editor.handlePointHint')}</title></circle>
           {/each}
         {/if}
         <rect
@@ -521,7 +700,6 @@
             class="handle point"
             class:selected={selected === i + 1}
             onpointerdown={(e) => startDrag(e, { kind: 'wall', i })}
-            ondblclick={() => removePoint(i)}
             role="button"
             tabindex="-1"
             aria-label={$t('editor.point')}
@@ -588,6 +766,11 @@
     width: 100%;
     height: 100%;
     display: block;
+    outline: none;
+  }
+  /* clicked shapes get keyboard focus; the browser's focus ring would frame them */
+  svg :global(*:focus) {
+    outline: none;
     touch-action: none;
     user-select: none;
   }
@@ -647,6 +830,17 @@
   .handle.rim {
     fill: var(--handle-line);
     cursor: nwse-resize;
+  }
+  .handle.attach {
+    fill: #f3e3c3;
+    cursor: ns-resize;
+  }
+  .handle.hpoint {
+    fill: #f3e3c3;
+  }
+  .handle.attach.selected,
+  .handle.hpoint.selected {
+    fill: var(--handle-line);
   }
   .handle.junction {
     fill: #f3e3c3;

@@ -1,7 +1,7 @@
 // The glazed vessel as three.js meshes: shared by the single preview and the group view.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { innerContour, roundRim, undersidePolyline, wallPolyline, type Glaze, type Profile, type Pt } from '$lib/geometry';
+import { handleSweep, innerContour, roundRim, undersidePolyline, wallPolyline, type Glaze, type Profile, type Pt } from '$lib/geometry';
 
 const SEGMENTS = 128;
 const ROUGHNESS = { matte: 0.85, satin: 0.42, gloss: 0.08 } as const;
@@ -42,7 +42,34 @@ export function buildVessel(group: THREE.Group, p: Profile, g: Glaze, clay: THRE
   group.add(lathe(undersidePolyline(p), clay));
   group.add(lathe([...rounded.outer, ...rounded.arc, inner[0]], glaze));
   group.add(lathe(inner, g.inside ? glaze : clay));
-  return Math.max(...wall.map((q) => q.r));
+  let reach = Math.max(...wall.map((q) => q.r));
+  if (p.handle?.enabled) {
+    const mesh = handleMesh(p, glaze);
+    group.add(mesh);
+    mesh.geometry.computeBoundingBox();
+    reach = Math.max(reach, mesh.geometry.boundingBox!.max.x);
+  }
+  return reach;
+}
+
+/** The handle: its cross-section swept along the centre line, smooth shading, open ends inside the wall. */
+function handleMesh(p: Profile, material: THREE.Material) {
+  const { positions, rings, n } = handleSweep(p, p.handle!, 32, 48);
+  const index: number[] = [];
+  for (let i = 0; i < rings - 1; i++) {
+    for (let j = 0; j < n; j++) {
+      const a = i * n + j, b = i * n + ((j + 1) % n), c = a + n, d = b + n;
+      index.push(a, c, b, b, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(index);
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
 }
 
 export function disposeGroup(group: THREE.Group) {

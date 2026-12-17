@@ -28,6 +28,24 @@ import {
   wetFactor,
   type Profile,
   type RibSettings,
+  type Handle,
+  defaultHandle,
+  dieTriangles,
+  diePlate,
+  formerOutline,
+  formerTriangles,
+  HANDLE_SECTIONS,
+  handleCenterline,
+  handleLength,
+  handleSweep,
+  normalizeFreeHalf,
+  splitHandle,
+  formerThickness,
+  outerRadiusAt,
+  sectionArea,
+  sectionOutline,
+  sectionSvg,
+  wetProfile,
   type Triangles,
 } from './index';
 
@@ -410,8 +428,177 @@ describe('hanging ring', () => {
 
   it('works on very low ribs too', () => {
     const flat = resizeProfile(defaultProfile(), 100, 20);
-    const s = ribShape(flat, defaultRibSettings());
+    // a 200 mm plate is wider than the default 150 mm bat: without the bat locator here
+    const s = ribShape(flat, { ...defaultRibSettings(), batLocator: { enabled: false, batDiameter: 150 } });
     expect(s.hole).not.toBeNull();
     expect(s.warnings).toEqual([]);
+  });
+});
+
+describe('handle', () => {
+  const withHandle = (patch: Partial<Handle> = {}): Profile => {
+    const p = defaultProfile();
+    return normalizeProfile({ ...p, handle: { ...defaultHandle(p), ...patch } });
+  };
+
+  it('keeps the handle through normalizing, scaling and resizing', () => {
+    const p = withHandle();
+    expect(p.handle?.enabled).toBe(true);
+    const wet = wetProfile(p);
+    expect(wet.handle!.width).toBeCloseTo(p.handle!.width * wetFactor(p), 6);
+    expect(wet.handle!.top).toBeCloseTo(p.handle!.top * wetFactor(p), 6);
+    const big = resizeProfile(p, p.rim.r, p.rim.y * 1.2);
+    expect(big.handle!.top).toBeCloseTo(p.handle!.top * 1.2, 6);
+    expect(big.handle!.width).toBe(p.handle!.width);
+    // the attachments stay on the wall
+    const low = normalizeProfile({ ...p, handle: { ...p.handle!, top: 500, bottom: -10 } });
+    expect(low.handle!.top).toBeLessThan(p.rim.y);
+    expect(low.handle!.bottom).toBeGreaterThan(p.foot.junction.y);
+  });
+
+  it('starts and ends the centre line on the outer wall', () => {
+    const p = withHandle();
+    const c = handleCenterline(p, p.handle!);
+    expect(c[0].y).toBeCloseTo(p.handle!.top, 6);
+    expect(c[0].r).toBeCloseTo(outerRadiusAt(p, p.handle!.top), 6);
+    expect(c[c.length - 1].y).toBeCloseTo(p.handle!.bottom, 6);
+    expect(handleLength(p, p.handle!)).toBeGreaterThan(p.handle!.top - p.handle!.bottom);
+  });
+
+  for (const section of HANDLE_SECTIONS) {
+    it(`fills width × thickness with the ${section} section`, () => {
+      const h = withHandle({ section, width: 22, thickness: 8, curve: 0 }).handle!;
+      const s = sectionOutline(h);
+      expect(Math.max(...s.map((q) => q.x)) - Math.min(...s.map((q) => q.x))).toBeCloseTo(22, 0);
+      expect(Math.max(...s.map((q) => q.y)) - Math.min(...s.map((q) => q.y))).toBeCloseTo(8, 0);
+      expect(signedArea(s.map((q) => ({ r: q.x, y: q.y })))).toBeGreaterThan(0);
+      expect(sectionArea(h)).toBeLessThan(22 * 8);
+    });
+
+    it(`makes a closed die plate with the ${section} hole`, () => {
+      const p = withHandle({ section });
+      const t = dieTriangles(p)!;
+      expect(isWatertight(t)).toBe(true);
+      const { size, thickness } = p.handle!.die;
+      const wf = wetFactor(p);
+      const expected = (Math.PI * (size / 2) ** 2 - sectionArea(p.handle!) * wf * wf) * thickness;
+      expect(Math.abs(meshVolume(t) - expected) / expected).toBeLessThan(0.002);
+      expect(diePlate(p)!.fits).toBe(true);
+    });
+  }
+
+  it('makes a closed handle former between the handle and the wall', () => {
+    const t = formerTriangles(withHandle())!;
+    expect(isWatertight(t)).toBe(true);
+    expect(meshVolume(t)).toBeGreaterThan(0);
+  });
+
+  it('warns when the die plate is too small for the section', () => {
+    const p = withHandle({ width: 60, die: { shape: 'square', size: 40, height: 40, thickness: 5 } });
+    expect(diePlate(p)!.fits).toBe(false);
+    // a flat rectangle: wide enough, but too low for a thick section
+    const wide = withHandle({ width: 20, thickness: 30, die: { shape: 'square', size: 100, height: 30, thickness: 5 } });
+    expect(diePlate(wide)!.fits).toBe(false);
+    const tall = withHandle({ width: 20, thickness: 10, die: { shape: 'square', size: 100, height: 30, thickness: 5 } });
+    expect(diePlate(tall)!.fits).toBe(true);
+    const d = diePlate(tall)!;
+    expect(Math.max(...d.outer.map((q) => q.y)) - Math.min(...d.outer.map((q) => q.y))).toBe(30);
+  });
+
+  it('mirrors the free section and keeps it filling -1 … 1', () => {
+    const freeHalf = normalizeFreeHalf([{ r: 0, y: 2 }, { r: 4, y: 2 }, { r: 4, y: 0 }, { r: 0, y: 0 }]);
+    expect(freeHalf[0].r).toBe(0);
+    const s = sectionOutline({ ...withHandle().handle!, section: 'free', freeHalf, width: 10, thickness: 4 });
+    expect(Math.max(...s.map((q) => q.x))).toBeCloseTo(5, 1);
+    expect(Math.min(...s.map((q) => q.x))).toBeCloseTo(-5, 1);
+    expect(Math.min(...s.map((q) => q.y))).toBeCloseTo(-2, 1);
+  });
+
+  it('bends the curved section either way', () => {
+    const mean = (curve: number) => {
+      const s = sectionOutline(withHandle({ section: 'curved', curve, width: 20, thickness: 4 }).handle!);
+      const centre = s.filter((q) => Math.abs(q.x) < 2), ends = s.filter((q) => Math.abs(q.x) > 8);
+      const avg = (a: typeof s) => a.reduce((t, q) => t + q.y, 0) / a.length;
+      return avg(centre) - avg(ends);
+    };
+    expect(mean(1)).toBeGreaterThan(3);
+    expect(mean(-1)).toBeLessThan(-3);
+    expect(Math.abs(mean(0))).toBeLessThan(0.5);
+  });
+
+  it('starts with one point with Bézier handles, and attachments with handles', () => {
+    const h = withHandle().handle!;
+    expect(h.points.length).toBe(1);
+    expect(h.points[0].hin).toBeDefined();
+    expect(h.points[0].hout).toBeDefined();
+    expect(h.topOut).toBeDefined();
+    expect(h.bottomIn).toBeDefined();
+  });
+
+  it('adds a point on the handle without changing its curve', () => {
+    const p = withHandle();
+    const before = handleCenterline(p, p.handle!, 64);
+    const q = before[Math.round(before.length * 0.3)];
+    const s = splitHandle(p, p.handle!, q)!;
+    expect(s.handle.points.length).toBe(2);
+    const fine = handleCenterline(p, p.handle!, 512);
+    const after = handleCenterline(p, s.handle, 64);
+    for (const pt of after) {
+      const d = Math.min(...fine.map((b) => Math.hypot(b.r - pt.r, b.y - pt.y)));
+      expect(d).toBeLessThan(0.05);
+    }
+  });
+
+  it('makes the former as thick as the wet handle is wide', () => {
+    const wet = wetProfile(withHandle());
+    expect(formerThickness(wet.handle!)).toBeCloseTo(wet.handle!.width, 6);
+  });
+
+  it('sweeps rings of the section along the centre line', () => {
+    const p = withHandle();
+    const s = handleSweep(p, p.handle!, 12, 24);
+    expect(s.positions.length).toBe(s.rings * s.n * 3);
+    expect(sectionSvg(p)).toContain('<path id="section"');
+  });
+});
+
+describe('handle, part 2', () => {
+  const withHandle = (patch: Partial<Handle> = {}): Profile => {
+    const p = defaultProfile();
+    return normalizeProfile({ ...p, handle: { ...defaultHandle(p), ...patch } });
+  };
+
+  it('keeps a switched-off handle with all its settings', () => {
+    const p = withHandle({ section: 'curved', curve: -0.4, width: 25 });
+    const off = normalizeProfile({ ...p, handle: { ...p.handle!, enabled: false } });
+    expect(off.handle).toBeDefined();
+    const on = normalizeProfile({ ...off, handle: { ...off.handle!, enabled: true } });
+    expect(on.handle).toEqual(p.handle);
+  });
+
+  it('gives the former a flat side towards the vessel, lying on y = 0', () => {
+    const wet = wetProfile(withHandle());
+    const o = formerOutline(wet, wet.handle!)!;
+    const first = o[0], last = o[o.length - 1];
+    expect(first.y).toBeCloseTo(0, 6);
+    expect(last.y).toBeCloseTo(0, 6);
+    expect(Math.min(...o.map((q) => q.y))).toBeGreaterThanOrEqual(-1e-9);
+    // as long as the distance between the attachments
+    const top = { r: outerRadiusAt(wet, wet.handle!.top), y: wet.handle!.top };
+    expect(Math.abs(first.x - last.x)).toBeLessThan(Math.hypot(top.r, top.y) + 1);
+    expect(isWatertight(formerTriangles(withHandle())!)).toBe(true);
+  });
+
+  it('sets the corner radius of the square section in percent', () => {
+    const area = (corner: number) => sectionArea(withHandle({ section: 'rounded', width: 20, thickness: 10, corner }).handle!);
+    expect(area(0)).toBeCloseTo(200, -0.5);
+    // 100 %: radius 5 = half the thickness, a stadium
+    expect(area(100)).toBeCloseTo(10 * 10 + Math.PI * 25, -0.5);
+    expect(isWatertight(dieTriangles(withHandle({ section: 'rounded', corner: 0 }))!)).toBe(true);
+    expect(isWatertight(dieTriangles(withHandle({ section: 'rounded', corner: 100 }))!)).toBe(true);
+  });
+
+  it('leaves the bat locator off for new forms, ready for 150 mm bats', () => {
+    expect(defaultRibSettings().batLocator).toEqual({ enabled: false, batDiameter: 150 });
   });
 });

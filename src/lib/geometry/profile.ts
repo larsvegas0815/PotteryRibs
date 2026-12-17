@@ -1,6 +1,7 @@
 import { FILL_GAP_DEFAULT, FILL_GAP_MAX, type Foot, type Node, type Profile, type Pt } from './types';
 import { catmullRom, cubicAt, sampleCubics, type Cubic } from './spline';
 import { dedupe } from './polygon';
+import { normalizeHandle, scaleHandle } from './handle';
 
 /** A medium mug with a trimmed foot. */
 export function defaultProfile(): Profile {
@@ -23,6 +24,7 @@ export function wetFactor(profile: Profile): number {
 export function normalizeProfile(p: Profile): Profile {
   const n = normalizeShape(p);
   n.fillGap = clamp(p.fillGap ?? FILL_GAP_DEFAULT, 0, maxFillGap(n));
+  if (p.handle) n.handle = normalizeHandle(p.handle, n);
   return n;
 }
 
@@ -82,6 +84,7 @@ export function scaleProfile(p: Profile, f: number): Profile {
     wall: p.wall.map(s),
     foot: { junction: s(p.foot.junction) },
     wallThickness: p.wallThickness * f,
+    ...(p.handle ? { handle: scaleHandle(p.handle, f) } : {}),
   };
 }
 
@@ -101,6 +104,7 @@ export function resizeProfile(p: Profile, rimRadius: number, height: number): Pr
     rim: scaleNode(p.rim, fr, fy),
     wall: p.wall.map((w) => scaleNode(w, fr, fy)),
     foot: { junction: scaleNode(p.foot.junction, fr, fy) },
+    ...(p.handle ? { handle: scaleHandle(p.handle, fr, fy, 1) } : {}),
   });
 }
 

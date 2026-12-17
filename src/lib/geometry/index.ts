@@ -7,3 +7,4 @@ export * from './rib';
 export * from './ribMesh';
 export * from './export';
 export * from './legacy';
+export * from './handle';
