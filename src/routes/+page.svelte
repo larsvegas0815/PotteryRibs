@@ -22,7 +22,8 @@
   // all open database files, each with its collections; one of them is active (its collection is shown)
   let databases = $state<Database[]>([]);
   let dbCollections = $state<Record<number, Collection[]>>({});
-  let currentDb = $state(0);
+  /** the database whose collection is shown; -1: none open */
+  let currentDb = $state(-1);
   let collapsed = $state<Set<string>>(new Set(JSON.parse(localStorage.getItem('collapsed') ?? '[]')));
   const collections = $derived(dbCollections[currentDb] ?? []);
   const currentDatabase = $derived(databases.find((d) => d.id === currentDb) ?? null);
@@ -68,9 +69,13 @@
     await run(async () => {
       databases = await api.listDatabases();
       const all: Record<number, Collection[]> = {};
-      for (const d of databases) all[d.id] = await api.listCollections(d.id);
+      for (const d of databases) if (d.available) all[d.id] = await api.listCollections(d.id);
       dbCollections = all;
-      if (!databases.some((d) => d.id === db)) db = 0;
+      const usable = databases.filter((d) => d.available);
+      if (!usable.some((d) => d.id === db)) {
+        db = usable[0]?.id ?? -1;
+        select = null;
+      }
       const same = db === currentDb;
       currentDb = db;
       const id = all[db]?.some((c) => c.id === select) ? select : (all[db]?.[0]?.id ?? null);
@@ -368,7 +373,7 @@
   }
 
   function onDbDragOver(e: DragEvent, d: Database) {
-    if (!e.dataTransfer?.types.includes(COLLECTION_DRAG_TYPE)) return;
+    if (!d.available || !e.dataTransfer?.types.includes(COLLECTION_DRAG_TYPE)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = transferMode(e);
     dropDb = d.id;
@@ -459,10 +464,17 @@
 
   async function closeDatabase(d: Database) {
     menu = null;
-    if (d.main) return;
+    if (!(await confirmDestructive($t('db.confirmClose', { name: d.name }), $t('db.closeAction')))) return;
     await run(() => api.closeDatabase(d.id));
-    if (currentDb === d.id) await loadDatabases(0, null);
+    if (currentDb === d.id) await loadDatabases(-1, null);
     else await loadDatabases();
+  }
+
+  async function reconnect(d: Database) {
+    const ok = await run(() => api.reconnectDatabase(d.id));
+    if (ok === undefined) return;
+    error = null;
+    await loadDatabases(currentDb === -1 ? d.id : currentDb);
   }
 
   async function revealDatabase(d: Database) {
@@ -498,7 +510,7 @@
       <p class="muted small">{$t('select.noTargets')}</p>
     {/each}
     {#if mode !== 'link'}
-      {#each databases.filter((d) => d.id !== currentDb) as d (d.id)}
+      {#each databases.filter((d) => d.id !== currentDb && d.available) as d (d.id)}
         <p class="menu-heading">{d.name}</p>
         {#each dbCollections[d.id] ?? [] as c (c.id)}
           <button role="menuitem" onclick={() => transfer(mode, d.id, c.id)}>{c.name}</button>
@@ -540,14 +552,22 @@
         ondrop={(e) => onDbDrop(e, d)}
         aria-label={d.name}
       >
-        <div class="db-head" class:current={d.id === currentDb}>
-          <button class="db-toggle" onclick={() => toggleCollapsed(d)} aria-expanded={open} title={d.path}>
-            <span class="arrow" class:open>▸</span>
-            <span class="db-name">{d.name}</span>
-          </button>
-          {#if !d.main}
-            <button class="icon close" onclick={() => closeDatabase(d)} title={$t('db.close')} aria-label={$t('db.close')}>✕</button>
+        <div class="db-head" class:current={d.id === currentDb} class:unavailable={!d.available}>
+          {#if d.available}
+            <button class="db-toggle" onclick={() => toggleCollapsed(d)} aria-expanded={open} title={d.path}>
+              <svg class="arrow" class:open viewBox="0 0 10 10" width="11" height="11" aria-hidden="true">
+                <path d="M3 1.5 7.5 5 3 8.5z" fill="currentColor" />
+              </svg>
+              <span class="db-name">{d.name}</span>
+            </button>
+          {:else}
+            <button class="db-toggle" onclick={() => reconnect(d)} title={`${d.path}\n${$t('db.unavailableHint')}`}>
+              <span class="reconnect" aria-hidden="true">↻</span>
+              <span class="db-name">{d.name}</span>
+              <span class="offline">{$t('db.unavailable')}</span>
+            </button>
           {/if}
+          <button class="icon close" onclick={() => closeDatabase(d)} title={$t('db.close')} aria-label={$t('db.close')}>✕</button>
           <button class="icon" onclick={() => revealDatabase(d)} title={$t('db.reveal')} aria-label={$t('db.reveal')}>
             <svg viewBox="0 0 20 16" width="16" height="13" aria-hidden="true">
               <path
@@ -560,7 +580,7 @@
             </svg>
           </button>
         </div>
-        {#if open}
+        {#if open && d.available}
           <ul>
             {#each dbCollections[d.id] ?? [] as c (c.id)}
               <li
@@ -621,11 +641,13 @@
             <button role="menuitem" onclick={newDatabase}>{$t('db.new')}</button>
             <button role="menuitem" onclick={openDatabase}>{$t('db.open')}</button>
             <hr />
-            <p class="menu-heading">{currentDatabase?.name ?? ''}</p>
-            <button role="menuitem" onclick={saveBackup}>{$t('backup.save')}</button>
-            <button role="menuitem" onclick={restoreBackup}>{$t('backup.restore')}</button>
-            <button role="menuitem" onclick={showBackups}>{$t('backup.folder')}</button>
-            {#if currentDatabase && !currentDatabase.main}
+            {#if currentDatabase}
+              <p class="menu-heading">{currentDatabase.name}</p>
+              <button role="menuitem" onclick={saveBackup}>{$t('backup.save')}</button>
+              <button role="menuitem" onclick={restoreBackup}>{$t('backup.restore')}</button>
+              <button role="menuitem" onclick={showBackups}>{$t('backup.folder')}</button>
+            {/if}
+            {#if currentDatabase}
               <button role="menuitem" onclick={() => currentDatabase && closeDatabase(currentDatabase)}>{$t('db.close')}</button>
             {/if}
           </div>
@@ -727,6 +749,14 @@
           ></div>
         {/if}
       </div>
+    {:else if currentDb === -1}
+      <div class="no-db">
+        <p>{$t(databases.length > 0 ? 'db.noneReachable' : 'db.none')}</p>
+        <div class="no-db-actions">
+          <button class="primary" onclick={openDatabase}>{$t('db.open')}</button>
+          <button onclick={newDatabase}>{$t('db.new')}</button>
+        </div>
+      </div>
     {:else}
       <p class="muted empty">{$t('collections.empty')}</p>
     {/if}
@@ -802,8 +832,7 @@
     white-space: nowrap;
   }
   .arrow {
-    display: inline-block;
-    font-size: 0.7rem;
+    flex: none;
     transition: transform 0.12s;
   }
   .arrow.open {
@@ -822,9 +851,35 @@
     color: var(--accent);
     background: #ece6de;
   }
-  .icon.close {
+  .db-head.unavailable .db-toggle {
+    color: var(--muted);
+    opacity: 0.75;
+  }
+  .reconnect {
+    font-size: 0.9rem;
+    line-height: 1;
+  }
+  .offline {
+    margin-left: auto;
+    text-transform: none;
+    letter-spacing: 0;
     font-size: 0.7rem;
-    opacity: 0;
+    white-space: nowrap;
+  }
+  .no-db {
+    margin: 4rem auto;
+    text-align: center;
+    color: var(--muted);
+  }
+  .no-db-actions {
+    display: flex;
+    gap: 0.6rem;
+    justify-content: center;
+    margin-top: 1rem;
+  }
+  .icon.close {
+    font-size: 0.75rem;
+    opacity: 0.45;
   }
   .db-head:hover .icon.close {
     opacity: 1;

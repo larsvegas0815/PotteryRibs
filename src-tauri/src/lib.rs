@@ -9,62 +9,108 @@ use tauri::{Manager, State};
 
 // ---- open databases -------------------------------------------------------------
 //
-// The app's own database (in the app data folder) is always open; more database files can be
-// opened next to it. Their paths are remembered in `databases.json` in the app config folder and
-// opened again at the next start. The frontend addresses them by an id that is valid while the
-// app runs; the app's own database has id 0.
+// Any number of database files can be open, the app's own one (in the app data folder) included;
+// each can be closed. The list of open files is kept in `open-databases.json` in the app config
+// folder and opened again at the next start. A file that cannot be reached then (a NAS that is not
+// mounted yet) stays in the list, shown as unavailable, and can be connected later. The frontend
+// addresses the files by an id that is valid while the app runs.
 
-struct OpenDb {
+struct Entry {
     id: u32,
     path: PathBuf,
-    db: Db,
+    /// None: the file could not be opened (not reachable at the moment)
+    db: Option<Db>,
 }
 
 struct Dbs {
-    list: Vec<OpenDb>,
+    list: Vec<Entry>,
     next_id: u32,
-    /// where the list of opened files is kept
-    config_file: PathBuf,
+    /// where the list of open files is kept
+    list_file: PathBuf,
+    /// the app's own database file
+    main_path: PathBuf,
     backups_root: PathBuf,
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    a == b || canon(a) == canon(b)
 }
 
 impl Dbs {
     fn get(&mut self, id: u32) -> CmdResult<&mut Db> {
-        self.list
+        let e = self
+            .list
             .iter_mut()
             .find(|d| d.id == id)
-            .map(|d| &mut d.db)
-            .ok_or_else(|| DbError::NotFound(format!("database {id}")))
+            .ok_or_else(|| DbError::NotFound(format!("database {id}")))?;
+        let path = e.path.display().to_string();
+        e.db.as_mut().ok_or(DbError::Invalid(format!("{path} is not reachable")))
     }
 
     fn save_list(&self) {
-        let paths: Vec<String> = self.list.iter().skip(1).map(|d| d.path.to_string_lossy().into_owned()).collect();
+        let paths: Vec<String> = self.list.iter().map(|d| d.path.to_string_lossy().into_owned()).collect();
         if let Ok(json) = serde_json::to_string_pretty(&paths)
-            && let Err(e) = std::fs::write(&self.config_file, json)
+            && let Err(e) = std::fs::write(&self.list_file, json)
         {
             eprintln!("could not save the list of databases: {e}");
         }
     }
 
-    /// Opens (or creates) a database file. A file that is open already keeps its id.
-    fn open(&mut self, path: &Path) -> CmdResult<u32> {
-        let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        if let Some(d) = self.list.iter().find(|d| std::fs::canonicalize(&d.path).unwrap_or_else(|_| d.path.clone()) == canon) {
-            return Ok(d.id);
+    /// Opens the file. Files on a network share (NAS) are used with a rollback journal: SQLite's
+    /// write-ahead log needs shared memory, which network file systems do not offer reliably.
+    fn connect(&self, path: &Path) -> CmdResult<Db> {
+        let local = same_file(path, &self.main_path);
+        if !local {
+            if !path.exists() {
+                return Err(DbError::NotFound(path.display().to_string()));
+            }
+            Db::check_file(path)?;
         }
-        let db = Db::open(path)?;
-        let id = self.next_id;
-        self.next_id += 1;
-        if let Err(e) = db.auto_backup(&self.backup_dir_for(path, id), 14) {
+        let db = Db::open(path, local)?;
+        if let Err(e) = db.auto_backup(&self.backup_dir_for(path), 14) {
             eprintln!("automatic backup of {} failed: {e}", path.display());
         }
-        self.list.push(OpenDb { id, path: path.to_path_buf(), db });
-        Ok(id)
+        Ok(db)
+    }
+
+    /// Adds a file to the list (or finds it there) and tries to open it. Returns its id.
+    fn add(&mut self, path: &Path) -> u32 {
+        if let Some(e) = self.list.iter().find(|d| same_file(&d.path, path)) {
+            return e.id;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let db = match self.connect(path) {
+            Ok(db) => Some(db),
+            Err(e) => {
+                eprintln!("could not open {}: {e}", path.display());
+                None
+            }
+        };
+        self.list.push(Entry { id, path: path.to_path_buf(), db });
+        id
+    }
+
+    /// Opens a file that is in the list but was not reachable.
+    fn reconnect(&mut self, id: u32) -> CmdResult<()> {
+        let path = self
+            .list
+            .iter()
+            .find(|d| d.id == id)
+            .ok_or_else(|| DbError::NotFound(format!("database {id}")))?
+            .path
+            .clone();
+        let db = self.connect(&path)?;
+        if let Some(e) = self.list.iter_mut().find(|d| d.id == id) {
+            e.db = Some(db);
+        }
+        Ok(())
     }
 
     /// Backups of the app's own database go to backups/, those of other files to backups/<file name>/.
-    fn backup_dir_for(&self, path: &Path, id: u32) -> PathBuf {
-        if id == 0 {
+    fn backup_dir_for(&self, path: &Path) -> PathBuf {
+        if same_file(path, &self.main_path) {
             return self.backups_root.clone();
         }
         let stem: String = path
@@ -91,10 +137,10 @@ fn with_db<T>(state: &DbState, id: u32, f: impl FnOnce(&mut Db) -> CmdResult<T>)
 struct DatabaseInfo {
     id: u32,
     path: String,
-    /// file name without extension
+    /// file name without extension ("PotteryRibs" for the app's own database)
     name: String,
-    /// the app's own database: cannot be closed
-    main: bool,
+    /// false: the file could not be opened (not reachable at the moment)
+    available: bool,
 }
 
 #[tauri::command]
@@ -105,12 +151,12 @@ fn list_databases(state: DbState) -> Vec<DatabaseInfo> {
         .map(|d| DatabaseInfo {
             id: d.id,
             path: d.path.to_string_lossy().into_owned(),
-            name: if d.id == 0 {
+            name: if same_file(&d.path, &dbs.main_path) {
                 "PotteryRibs".into()
             } else {
                 d.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
             },
-            main: d.id == 0,
+            available: d.db.is_some(),
         })
         .collect()
 }
@@ -123,26 +169,61 @@ fn open_database(state: DbState, path: String, create: bool) -> CmdResult<u32> {
         if p.exists() {
             std::fs::remove_file(p).map_err(|e| DbError::Invalid(format!("{path}: {e}")))?;
         }
+        // an empty file, so that connect() accepts it; Db::open creates the tables
+        Db::open(p, false)?;
     } else if !p.exists() {
         return Err(DbError::NotFound(path));
     } else {
         Db::check_file(p)?;
     }
     let mut dbs = state.lock().expect("database mutex poisoned");
-    let id = dbs.open(p)?;
+    let id = dbs.add(p);
+    if dbs.list.iter().any(|d| d.id == id && d.db.is_none()) {
+        dbs.reconnect(id)?;
+    }
     dbs.save_list();
     Ok(id)
 }
 
+/// Tries again to open a database that was not reachable.
+#[tauri::command]
+fn reconnect_database(state: DbState, id: u32) -> CmdResult<()> {
+    state.lock().expect("database mutex poisoned").reconnect(id)
+}
+
+/// Closes a database (any of them); the file stays where it is.
 #[tauri::command]
 fn close_database(state: DbState, id: u32) -> CmdResult<()> {
-    if id == 0 {
-        return Err(DbError::Invalid("the app's own database cannot be closed".into()));
-    }
     let mut dbs = state.lock().expect("database mutex poisoned");
     dbs.list.retain(|d| d.id != id);
     dbs.save_list();
     Ok(())
+}
+
+// ---- app settings ---------------------------------------------------------------
+//
+// Settings (the language) belong to the app, not to a database: settings.json in the config folder.
+
+struct Settings(PathBuf);
+
+fn read_settings(file: &Path) -> serde_json::Map<String, serde_json::Value> {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn get_setting(settings: State<Settings>, key: String) -> Option<String> {
+    read_settings(&settings.0).get(&key).and_then(|v| v.as_str()).map(str::to_owned)
+}
+
+#[tauri::command]
+fn set_setting(settings: State<Settings>, key: String, value: String) -> Result<(), String> {
+    let mut all = read_settings(&settings.0);
+    all.insert(key, serde_json::Value::String(value));
+    let json = serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?;
+    std::fs::write(&settings.0, json).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -203,17 +284,6 @@ fn delete_form(state: DbState, db: u32, id: i64) -> CmdResult<()> {
 #[tauri::command]
 fn set_form_collections(state: DbState, db: u32, id: i64, collection_ids: Vec<i64>) -> CmdResult<()> {
     with_db(&state, db, |d| d.set_form_collections(id, &collection_ids))
-}
-
-/// App settings (language, ...) live in the app's own database.
-#[tauri::command]
-fn get_setting(state: DbState, key: String) -> CmdResult<Option<String>> {
-    with_db(&state, 0, |d| d.get_setting(&key))
-}
-
-#[tauri::command]
-fn set_setting(state: DbState, key: String, value: String) -> CmdResult<()> {
-    with_db(&state, 0, |d| d.set_setting(&key, &value))
 }
 
 #[tauri::command]
@@ -294,7 +364,7 @@ fn restore_from(state: DbState, db: u32, path: String) -> Result<String, String>
     let mut dbs = state.lock().expect("database mutex poisoned");
     let dir = {
         let d = dbs.list.iter().find(|d| d.id == db).ok_or("database not open")?;
-        dbs.backup_dir_for(&d.path, db)
+        dbs.backup_dir_for(&d.path)
     };
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let d = dbs.get(db).map_err(|e| e.to_string())?;
@@ -309,7 +379,7 @@ fn restore_from(state: DbState, db: u32, path: String) -> Result<String, String>
 fn backup_folder(state: DbState, db: u32) -> Result<String, String> {
     let dbs = state.lock().expect("database mutex poisoned");
     let d = dbs.list.iter().find(|d| d.id == db).ok_or("database not open")?;
-    let dir = dbs.backup_dir_for(&d.path, db);
+    let dir = dbs.backup_dir_for(&d.path);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir.to_string_lossy().into_owned())
 }
@@ -411,30 +481,39 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             let config = app.path().app_config_dir()?;
             std::fs::create_dir_all(&config)?;
+            let main_path = dir.join("potteryribs.sqlite3");
             let mut dbs = Dbs {
                 list: Vec::new(),
                 next_id: 0,
-                config_file: config.join("databases.json"),
+                list_file: config.join("open-databases.json"),
+                main_path: main_path.clone(),
                 backups_root: dir.join("backups"),
             };
-            // the app's own database, id 0 (one automatic backup per day, 14 days kept)
-            dbs.open(&dir.join("potteryribs.sqlite3"))?;
-            // the files that were open last time; missing or broken ones are left out
-            let saved: Vec<String> = std::fs::read_to_string(&dbs.config_file)
-                .ok()
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_default();
-            for p in saved {
-                let path = PathBuf::from(&p);
-                if !path.exists() || Db::check_file(&path).is_err() {
-                    eprintln!("not reopening {p}");
-                    continue;
-                }
-                if let Err(e) = dbs.open(&path) {
-                    eprintln!("could not open {p}: {e}");
-                }
+            let read_list = |f: &Path| -> Option<Vec<String>> {
+                std::fs::read_to_string(f).ok().and_then(|s| serde_json::from_str(&s).ok())
+            };
+            // the files that were open last time; before this list existed the app's own database
+            // was always open and databases.json held the other files
+            let paths = read_list(&dbs.list_file).unwrap_or_else(|| {
+                let mut v = vec![main_path.to_string_lossy().into_owned()];
+                v.extend(read_list(&config.join("databases.json")).unwrap_or_default());
+                v
+            });
+            for p in paths {
+                dbs.add(Path::new(&p));
             }
             dbs.save_list();
+
+            // the language used to be kept in the app's own database
+            let settings = config.join("settings.json");
+            if !settings.exists()
+                && main_path.exists()
+                && let Ok(db) = Db::open(&main_path, true)
+                && let Ok(Some(locale)) = db.get_setting("locale")
+            {
+                let _ = std::fs::write(&settings, serde_json::json!({ "locale": locale }).to_string());
+            }
+            app.manage(Settings(settings));
             app.manage(Mutex::new(dbs));
             Ok(())
         })
@@ -442,6 +521,7 @@ pub fn run() {
             list_databases,
             open_database,
             close_database,
+            reconnect_database,
             transfer_collection,
             transfer_forms,
             list_collections,

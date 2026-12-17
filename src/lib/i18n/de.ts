@@ -125,6 +125,12 @@ const de: Messages = {
   'export.noSlicer': 'Kein Slicer gefunden (PrusaSlicer, Bambu Studio oder OrcaSlicer).',
   'export.opened': 'An {name} übergeben.',
 
+  'db.confirmClose': 'Datenbank „{name}“ wirklich schließen?\n\nDie Datei bleibt erhalten und kann über „Datenbank öffnen …“ wieder geöffnet werden.',
+  'db.closeAction': 'Schließen',
+  'db.unavailable': 'nicht erreichbar',
+  'db.unavailableHint': 'Klicken, um es erneut zu versuchen (z. B. wenn das NAS verbunden ist).',
+  'db.none': 'Keine Datenbank geöffnet.',
+  'db.noneReachable': 'Keine der Datenbanken ist erreichbar. Ist das NAS verbunden? Ein Klick auf eine Datenbank in der Seitenleiste versucht es erneut.',
   'db.new': 'Neue Datenbank …',
   'db.open': 'Datenbank öffnen …',
   'db.close': 'Datenbank schließen',

@@ -120,18 +120,20 @@ pub struct Db {
 }
 
 impl Db {
-    pub fn open(path: &Path) -> Result<Self> {
-        Self::init(Connection::open(path)?)
+    /// `wal`: write-ahead log, for files on a local disk. Files on a network share use a rollback
+    /// journal (SQLite's WAL needs shared memory, which network file systems do not offer reliably).
+    pub fn open(path: &Path, wal: bool) -> Result<Self> {
+        Self::init(Connection::open(path)?, wal)
     }
 
     #[cfg(test)]
     pub fn open_in_memory() -> Result<Self> {
-        Self::init(Connection::open_in_memory()?)
+        Self::init(Connection::open_in_memory()?, false)
     }
 
-    fn init(conn: Connection) -> Result<Self> {
+    fn init(conn: Connection, wal: bool) -> Result<Self> {
         conn.pragma_update(None, "foreign_keys", true)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "journal_mode", if wal { "WAL" } else { "DELETE" })?;
         let mut db = Db { conn };
         db.migrate()?;
         Ok(db)
@@ -504,6 +506,7 @@ impl Db {
 
     // ---- settings -------------------------------------------------------------------
 
+    /// Settings used to be kept in the database (now settings.json); read once to take them over.
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -511,13 +514,6 @@ impl Db {
             .optional()?)
     }
 
-    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [key, value],
-        )?;
-        Ok(())
-    }
 }
 
 fn add_to_collection(conn: &Connection, form_id: i64, collection_id: i64) -> Result<()> {
@@ -652,10 +648,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("potteryribs-test-{}.sqlite3", std::process::id()));
         let _ = std::fs::remove_file(&dir);
         {
-            let db = Db::open(&dir).unwrap();
+            let db = Db::open(&dir, true).unwrap();
             db.create_collection("Mugs").unwrap();
         }
-        let db = Db::open(&dir).unwrap();
+        let db = Db::open(&dir, true).unwrap();
         assert_eq!(db.list_collections().unwrap().len(), 1);
         drop(db);
         for ext in ["", "-wal", "-shm"] {

@@ -122,6 +122,12 @@ const en = {
   'export.noSlicer': 'No slicer found (PrusaSlicer, Bambu Studio or OrcaSlicer).',
   'export.opened': 'Sent to {name}.',
 
+  'db.confirmClose': 'Close the database "{name}"?\n\nThe file stays where it is and can be opened again with "Open database …".',
+  'db.closeAction': 'Close',
+  'db.unavailable': 'not reachable',
+  'db.unavailableHint': 'Click to try again (e.g. once the NAS is connected).',
+  'db.none': 'No database open.',
+  'db.noneReachable': 'None of the databases can be reached. Is the NAS connected? Clicking a database in the sidebar tries again.',
   'db.new': 'New database …',
   'db.open': 'Open database …',
   'db.close': 'Close database',
