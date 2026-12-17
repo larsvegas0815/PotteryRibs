@@ -14,11 +14,16 @@ export const RIB_MARGIN = 55;
 /** material behind the bat locator step, so the tab is not too narrow */
 export const BAT_LOCATOR_MARGIN = 30;
 export const RIB_MIN_WIDTH = 70;
-/** hanging hole: diameter, and distance of its centre from the top and the back edge */
+/**
+ * Hanging ring: a round lug on the upper back corner with a hole in it, outside the rib body, so it
+ * works at any rib height. Its centre sits RING_OFFSET diagonally outside the corner, far enough
+ * that the hole does not cut into the rib.
+ */
 export const HOLE_DIAMETER = 8;
-export const HOLE_INSET = 11;
-/** ribs lower than this get no hole (there would be no room for the labels) */
-export const HOLE_MIN_HEIGHT = 32;
+export const RING_RADIUS = 8;
+export const RING_OFFSET = 3.5;
+/** points on the ring's arc */
+const RING_STEPS = 48;
 
 export function defaultRibSettings(): RibSettings {
   return {
@@ -30,7 +35,7 @@ export function defaultRibSettings(): RibSettings {
   };
 }
 
-export type RibWarning = 'batTooSmall' | 'noRoomForHole';
+export type RibWarning = 'batTooSmall';
 
 export interface RibShape {
   /**
@@ -48,7 +53,7 @@ export interface RibShape {
   height: number;
   /** x of the bat locator step (the bat's edge), if the locator is on */
   batX: number | null;
-  /** hanging hole (centre and radius), if on and there is room */
+  /** hanging hole in the ring on the upper back corner (centre and radius), if on */
   hole: { x: number; y: number; r: number } | null;
   warnings: RibWarning[];
 }
@@ -81,7 +86,7 @@ export function ribShape(profile: Profile, settings: RibSettings, steps = 32): R
   }
 
   const width = ribWidth(maxX, batX);
-  const outline = [...edge, { x: width, y: height }];
+  const outline = [...edge, ...(settings.hole ? ringCorner(width, height) : [{ x: width, y: height }])];
   if (batX !== null) {
     // no point at (width, 0): it would be collinear with its neighbours
     outline.push({ x: width, y: -BAT_LOCATOR_DEPTH }, { x: batX, y: -BAT_LOCATOR_DEPTH }, { x: batX, y: 0 });
@@ -89,11 +94,9 @@ export function ribShape(profile: Profile, settings: RibSettings, steps = 32): R
     outline.push({ x: width, y: 0 });
   }
 
-  let hole: RibShape['hole'] = null;
-  if (settings.hole) {
-    if (height >= HOLE_MIN_HEIGHT) hole = { x: width - HOLE_INSET, y: height - HOLE_INSET, r: HOLE_DIAMETER / 2 };
-    else warnings.push('noRoomForHole');
-  }
+  const hole: RibShape['hole'] = settings.hole
+    ? { x: width + RING_OFFSET, y: height + RING_OFFSET, r: HOLE_DIAMETER / 2 }
+    : null;
 
   const wallCubics = wallCurve(w).map((c) => c.map((q) => ({ r: q.r - base, y: q.y })) as Cubic);
   return {
@@ -107,6 +110,26 @@ export function ribShape(profile: Profile, settings: RibSettings, steps = 32): R
     hole,
     warnings,
   };
+}
+
+/**
+ * The upper back corner (x0, y0) replaced by the ring: from the top edge, around the outside of the
+ * lug (clockwise, like the rest of the outline), down to the back edge.
+ */
+function ringCorner(x0: number, y0: number): XY[] {
+  const c = { x: x0 + RING_OFFSET, y: y0 + RING_OFFSET };
+  const s = Math.sqrt(RING_RADIUS ** 2 - RING_OFFSET ** 2);
+  // where the circle meets the top edge (y = y0) and the back edge (x = x0)
+  const a0 = Math.atan2(-RING_OFFSET, -s);
+  let a1 = Math.atan2(-s, -RING_OFFSET);
+  if (a1 > a0) a1 -= 2 * Math.PI;
+  const pts: XY[] = [{ x: c.x - s, y: y0 }];
+  for (let k = 1; k < RING_STEPS; k++) {
+    const a = a0 + ((a1 - a0) * k) / RING_STEPS;
+    pts.push({ x: c.x + RING_RADIUS * Math.cos(a), y: c.y + RING_RADIUS * Math.sin(a) });
+  }
+  pts.push({ x: x0, y: c.y - s });
+  return pts;
 }
 
 /**

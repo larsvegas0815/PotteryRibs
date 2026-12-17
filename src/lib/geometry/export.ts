@@ -46,8 +46,10 @@ const CHAR_WIDTH = 0.6;
  */
 export function ribLaserSvg(shape: RibShape, options: LaserSvgOptions): string {
   const minY = Math.min(...shape.outline.map((p) => p.y));
-  const maxY = shape.height;
-  const W = shape.width + 2 * SVG_MARGIN;
+  // the hanging ring sticks out above and behind the rib body
+  const maxY = Math.max(...shape.outline.map((p) => p.y));
+  const maxX = Math.max(...shape.outline.map((p) => p.x));
+  const W = maxX + 2 * SVG_MARGIN;
   const H = maxY - minY + 2 * SVG_MARGIN;
   // rib y points up, SVG y points down
   const tx = (x: number) => fmt(x + SVG_MARGIN);
@@ -107,8 +109,7 @@ export function layoutLabels(shape: RibShape, labels: string[], fontSize: number
       if (text.length * size * CHAR_WIDTH <= room) break;
       size -= 0.5;
     }
-    // the labels stay below the hanging hole
-    const top = shape.hole ? shape.hole.y - shape.hole.r - 2 : shape.height - LABEL_INSET;
+    const top = shape.height - LABEL_INSET;
     if (baseline + size > top) break;
     out.push({ text, x: right, y: baseline, size });
     baseline += size * 1.4;

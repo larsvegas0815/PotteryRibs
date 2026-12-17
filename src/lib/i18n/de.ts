@@ -83,8 +83,7 @@ const de: Messages = {
   'rib.batDiameter': 'Bat-Durchmesser',
   'rib.thickness': 'Stärke',
   'rib.size': 'Drehschiene {w} × {h} mm (Nassmaß)',
-  'rib.hole': 'Loch zum Aufhängen',
-  'rib.noRoomForHole': 'Die Drehschiene ist zu niedrig für das Loch.',
+  'rib.hole': 'Ring zum Aufhängen',
   'rib.batTooSmall': 'Der Bat ist kleiner als der Fuß: kein Bat Locator.',
 
   'export.fileSuffix': 'drehschiene',

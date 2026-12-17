@@ -107,8 +107,8 @@
     const n = Math.max(8, Math.ceil(r / mmPerPx));
     const pts: string[] = [];
     for (let k = 0; k <= n; k++) {
-      const x = -r + (2 * r * k) / n;
-      const dy = amp * Math.sin((2 * Math.PI * (x + r)) / wave);
+      const x = (r * k) / n;
+      const dy = amp * Math.sin((2 * Math.PI * x) / wave);
       pts.push(`${k ? 'L' : 'M'}${x.toFixed(2)} ${(-(y + dy)).toFixed(2)}`);
     }
     return { d: pts.join(' '), r, y };
@@ -372,7 +372,7 @@
     {#if fillLine}
       <path d={fillLine.d} class="fill-line" stroke-width={1.5 * mmPerPx} />
       {#if drag?.target.kind === 'fill'}
-        <text class="fill-label" x={-fillLine.r + 3 * mmPerPx} y={-fillLine.y - 5 * mmPerPx} font-size={fontSize * 0.9}
+        <text class="fill-label" x={3 * mmPerPx} y={-fillLine.y - 5 * mmPerPx} font-size={fontSize * 0.9}
           >{$t('editor.fillGap', { d: fmtNum(fillGap, 1) })}</text
         >
       {/if}
@@ -397,7 +397,7 @@
 
     {#if fillLine && !readonly}
       <line
-        x1={-fillLine.r}
+        x1={0}
         x2={fillLine.r}
         y1={-fillLine.y}
         y2={-fillLine.y}
@@ -620,7 +620,7 @@
   .fill-line {
     fill: none;
     stroke: var(--fill-line);
-    stroke-opacity: 0.5;
+    stroke-opacity: 0.32;
     stroke-linecap: round;
   }
   .fill-hit {
