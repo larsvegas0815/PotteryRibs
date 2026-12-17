@@ -135,16 +135,6 @@ section > p {
   background: #275f7b;
 }
 
-.button.secondary {
-  background: var(--panel);
-  color: var(--accent);
-  border: 1px solid var(--line);
-}
-
-.button.secondary:hover {
-  border-color: var(--accent);
-}
-
 .small {
   font-size: 0.85rem;
   color: var(--muted);
@@ -163,7 +153,7 @@ section > p {
   display: block;
   width: 100%;
   height: auto;
-  border-radius: 10px;
+  border-radius: 12px;
   border: 1px solid var(--line);
   box-shadow: 0 8px 30px rgba(60, 45, 30, 0.12);
 }

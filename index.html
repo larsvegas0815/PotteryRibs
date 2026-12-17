@@ -35,8 +35,8 @@
 
   <main>
     <section class="intro">
-      <h1 lang="de">Gefäßformen zeichnen und passende Drehschienen erzeugen</h1>
-      <h1 lang="en">Design vessel profiles and make matching throwing ribs</h1>
+      <h1 lang="de">Formen entwerfen, Drehschienen drucken</h1>
+      <h1 lang="en">Design forms, print ribs</h1>
       <p lang="de">
         Eine Desktop-App für Töpferinnen und Töpfer an der Scheibe: Form in der Seitenansicht anlegen,
         Fassungsvermögen und Tonmenge ablesen, Drehschiene als STL für den 3D-Drucker oder als SVG für den
@@ -61,8 +61,8 @@
     </section>
 
     <figure class="shot">
-      <img lang="de" src="img/editor-de.jpg" width="1394" height="868" alt="Editor mit der Seitenansicht einer Schale, 3D-Vorschau und Drehschiene" />
-      <img lang="en" src="img/editor-en.jpg" width="1394" height="868" alt="Editor with the side view of a bowl, 3D preview and rib" />
+      <img lang="de" src="img/editor-de.jpg" width="1392" height="866" alt="Editor mit der Seitenansicht einer Schale, 3D-Vorschau und Drehschiene" />
+      <img lang="en" src="img/editor-en.jpg" width="1392" height="866" alt="Editor with the side view of a bowl, 3D preview and rib" />
     </figure>
 
     <section>
@@ -89,8 +89,8 @@
     </section>
 
     <figure class="shot small-shot">
-      <img lang="de" src="img/collection-de.jpg" width="1394" height="868" loading="lazy" alt="Kollektion mit sechs Formen" />
-      <img lang="en" src="img/collection-en.jpg" width="1394" height="868" loading="lazy" alt="Collection with six forms" />
+      <img lang="de" src="img/collection-de.jpg" width="1392" height="866" loading="lazy" alt="Kollektion mit sechs Formen" />
+      <img lang="en" src="img/collection-en.jpg" width="1392" height="866" loading="lazy" alt="Collection with six forms" />
     </figure>
 
     <section>
@@ -127,17 +127,6 @@
         Bugs and wishes are welcome as issues.
       </p>
     </section>
-
-    <section id="donate">
-      <h2 lang="de">Spenden</h2>
-      <h2 lang="en">Donate</h2>
-      <p lang="de">PotteryRibs ist kostenlos. Wenn dir die App nützt, freue ich mich über eine Spende.</p>
-      <p lang="en">PotteryRibs is free. If it is useful to you, I am glad about a donation.</p>
-      <!-- PAYPAL_LINK: replace with the paypal.me link; the section stays hidden until then -->
-      <a class="button secondary" id="paypal" href="PAYPAL_LINK">
-        <span lang="de">Über PayPal spenden</span><span lang="en">Donate with PayPal</span>
-      </a>
-    </section>
   </main>
 
   <footer>
@@ -153,10 +142,6 @@
         document.documentElement.lang = l;
       });
     });
-    // no PayPal link yet: no donate section
-    if (document.getElementById('paypal').getAttribute('href') === 'PAYPAL_LINK') {
-      document.getElementById('donate').hidden = true;
-    }
   </script>
 </body>
 </html>
