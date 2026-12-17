@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
-  import { api, type Collection, type FormStatus, type Slicer, type StoredForm } from '$lib/api';
+  import { api, STATUSES, type Collection, type FormStatus, type Slicer, type StoredForm } from '$lib/api';
   import { t } from '$lib/i18n';
   import { fmtNum } from '$lib/format';
   import { docFromStored, GLAZE_COLORS, History, type FormDoc } from '$lib/formdoc';
@@ -247,7 +247,7 @@
     await goto(`/form/${copy}?db=${formDb}`);
   }
 
-  const statuses: FormStatus[] = ['draft', 'testing', 'production'];
+  const statuses = STATUSES;
   const finishes: GlazeFinish[] = ['matte', 'satin', 'gloss'];
   const bevels: RibBevel[] = ['none', 'right', 'left'];
 </script>

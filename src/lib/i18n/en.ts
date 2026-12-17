@@ -105,6 +105,7 @@ const en = {
   'select.move': 'Move to',
   'select.copy': 'Copy to',
   'select.link': 'Link to',
+  'select.status': 'Set status',
   'select.clear': 'Clear selection',
   'select.newCollection': 'New collection …',
   'select.noTargets': 'No other collection',

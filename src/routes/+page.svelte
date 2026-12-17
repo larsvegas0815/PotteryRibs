@@ -7,7 +7,7 @@
   import { goto } from '$app/navigation';
   import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
   import { revealItemInDir } from '@tauri-apps/plugin-opener';
-  import { api, type AssignMode, type Collection, type Database, type StoredForm, type TransferMode } from '$lib/api';
+  import { api, STATUSES, type FormStatus, type AssignMode, type Collection, type Database, type StoredForm, type TransferMode } from '$lib/api';
   import { locale, t, type Locale } from '$lib/i18n';
   import { fmtNum } from '$lib/format';
   import { parseProfile, defaultGlaze } from '$lib/formdoc';
@@ -40,7 +40,7 @@
   // selection of forms (ids) in the current collection
   let selection = $state<Set<number>>(new Set());
   let anchor: number | null = null;
-  let menu = $state<{ mode: AssignMode | 'db'; newName: string | null } | null>(null);
+  let menu = $state<{ mode: AssignMode | 'db' | 'status'; newName: string | null } | null>(null);
   let dropTarget = $state<string | null>(null);
   let band = $state<{ x0: number; y0: number; x1: number; y1: number; base: Set<number> } | null>(null);
   let gridEl = $state<HTMLDivElement>();
@@ -300,6 +300,17 @@
     await loadCollections();
   }
 
+  /** Sets the status of all selected forms; the selection stays. */
+  async function setStatusSelected(status: FormStatus) {
+    menu = null;
+    const ids = forms.filter((f) => selection.has(f.id) && f.status !== status).map((f) => f.id);
+    if (ids.length === 0) return;
+    await run(async () => {
+      for (const id of ids) await api.updateForm(currentDb, id, { status });
+    });
+    await loadCollections();
+  }
+
   // ---- move / copy / link ---------------------------------------------------------
 
   async function assign(mode: AssignMode, target: number, ids = [...selection]) {
@@ -508,7 +519,7 @@
     if (menu && !(e.target as HTMLElement).closest('.menu-wrap')) menu = null;
   }
 
-  function toggleMenu(mode: AssignMode | 'db') {
+  function toggleMenu(mode: AssignMode | 'db' | 'status') {
     menu = menu?.mode === mode ? null : { mode, newName: null };
   }
 </script>
@@ -710,6 +721,18 @@
               {#if menu?.mode === mode}{@render targetMenu(mode)}{/if}
             </div>
           {/each}
+          <div class="menu-wrap">
+            <button onclick={() => toggleMenu('status')}>{$t('select.status')} ▾</button>
+            {#if menu?.mode === 'status'}
+              <div class="menu" role="menu">
+                {#each STATUSES as s (s)}
+                  <button role="menuitem" onclick={() => setStatusSelected(s)}>
+                    <span class="status {s}">{$t(`status.${s}`)}</span>
+                  </button>
+                {/each}
+              </div>
+            {/if}
+          </div>
           <button class="danger" onclick={deleteSelected}>{$t('common.delete')}</button>
           <div class="spacer"></div>
           <button class="link-btn" onclick={() => (selection = new Set())}>{$t('select.clear')}</button>

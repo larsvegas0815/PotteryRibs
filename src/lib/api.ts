@@ -2,6 +2,7 @@
 import { invoke } from '@tauri-apps/api/core';
 
 export type FormStatus = 'draft' | 'testing' | 'production';
+export const STATUSES: FormStatus[] = ['draft', 'testing', 'production'];
 
 export interface Collection {
   id: number;

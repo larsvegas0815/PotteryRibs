@@ -109,6 +109,7 @@ const de: Messages = {
   'select.copy': 'Kopieren nach',
   'select.link': 'Verknüpfen mit',
   'select.clear': 'Auswahl aufheben',
+  'select.status': 'Status setzen',
   'select.newCollection': 'Neue Kollektion …',
   'select.noTargets': 'Keine andere Kollektion',
   'select.moved': '{n} Form(en) nach „{name}“ verschoben.',
