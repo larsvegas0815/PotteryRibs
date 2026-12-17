@@ -43,7 +43,8 @@
   /** selected on-curve point, index into wallNodes (0 = foot junction, last = rim): its handles are shown */
   let selected = $state<number | null>(null);
   let showStack = $state(false);
-  let editing = $state<{ what: 'height' | 'diameter'; value: string; x: number; y: number } | null>(null);
+  type DimField = 'height' | 'diameter' | 'footDiameter' | 'footHeight';
+  let editing = $state<{ what: DimField; value: string; x: number; y: number } | null>(null);
 
   // ---- view box: fitted to the vessel, frozen while dragging so the view does not jump ----
 
@@ -229,14 +230,34 @@
 
   // ---- dimensions: click the label to type an exact value ----
 
-  function startEdit(what: 'height' | 'diameter', at: Pt) {
+  function currentValue(what: DimField): number {
+    switch (what) {
+      case 'height':
+        return profile.rim.y;
+      case 'diameter':
+        return profile.rim.r * 2;
+      case 'footDiameter':
+        return profile.foot.junction.r * 2;
+      case 'footHeight':
+        return profile.foot.junction.y;
+    }
+  }
+
+  function startEdit(what: DimField, at: Pt) {
     if (readonly) return;
     const m = svg.getScreenCTM();
     const c = container.getBoundingClientRect();
     if (!m) return;
     const s = new DOMPoint(at.r, -at.y).matrixTransform(m);
-    const value = what === 'height' ? profile.rim.y : profile.rim.r * 2;
-    editing = { what, value: fmtNum(value, 1), x: s.x - c.left, y: s.y - c.top };
+    editing = { what, value: fmtNum(currentValue(what), 1), x: s.x - c.left, y: s.y - c.top };
+  }
+
+  /** Edit field over the clicked label (for labels whose position is only known on screen). */
+  function startEditAt(what: DimField, e: Event) {
+    if (readonly) return;
+    const r = (e.currentTarget as Element).getBoundingClientRect();
+    const c = container.getBoundingClientRect();
+    editing = { what, value: fmtNum(currentValue(what), 1), x: r.left + r.width / 2 - c.left, y: r.top + r.height / 2 - c.top };
   }
 
   function finishEdit(apply: boolean) {
@@ -244,9 +265,20 @@
     const v = parseFloat(editing.value.replace(',', '.'));
     const what = editing.what;
     editing = null;
-    if (!apply || !Number.isFinite(v) || v <= 0) return;
-    const p = $state.snapshot(profile) as Profile;
-    onchange(what === 'height' ? resizeProfile(p, p.rim.r, v) : resizeProfile(p, v / 2, p.rim.y));
+    // a foot height of 0 is allowed (flat base), every other value must be positive
+    if (!apply || !Number.isFinite(v) || v < 0 || (v === 0 && what !== 'footHeight')) return;
+    if (v === currentValue(what)) return;
+    const p = structuredClone($state.snapshot(profile)) as Profile;
+    if (what === 'height') onchange(resizeProfile(p, p.rim.r, v));
+    else if (what === 'diameter') onchange(resizeProfile(p, v / 2, p.rim.y));
+    else {
+      // the same limits as dragging the foot point: below the first wall point
+      const firstY = p.wall.length ? p.wall[0].y : p.rim.y;
+      const j = p.foot.junction;
+      p.foot.junction =
+        what === 'footDiameter' ? { ...j, r: Math.max(3, v / 2) } : { ...j, y: Math.min(firstY - 0.5, v) };
+      onchange(normalizeProfile(p));
+    }
     oncommit();
   }
 
@@ -367,10 +399,24 @@
       tabindex="0"
       onkeydown={(e) => e.key === 'Enter' && startEdit('diameter', { r: 0, y: dimY + 3 })}
     >Ø {fmtNum(profile.rim.r * 2, 1)} mm</text>
+    <!-- foot: diameter and height can each be clicked and typed -->
     <text class="dim-label" x="0" y={footDimY + fontSize * 1.2} font-size={fontSize * 0.9} text-anchor="middle">
-      {profile.foot.junction.y > 0
-        ? $t('editor.footDim', { d: fmtNum(profile.foot.junction.r * 2, 1), h: fmtNum(profile.foot.junction.y, 1) })
-        : $t('editor.baseDim', { d: fmtNum(profile.foot.junction.r * 2, 1) })}
+      <tspan
+        class:editable={!readonly}
+        onclick={(e) => startEditAt('footDiameter', e)}
+        onkeydown={(e) => e.key === 'Enter' && startEditAt('footDiameter', e)}
+        role="button"
+        tabindex="0"
+        >{$t(profile.foot.junction.y > 0 ? 'editor.footDiameter' : 'editor.baseDiameter', {
+          d: fmtNum(profile.foot.junction.r * 2, 1),
+        })}</tspan
+      ><tspan>{', '}</tspan><tspan
+        class:editable={!readonly}
+        onclick={(e) => startEditAt('footHeight', e)}
+        onkeydown={(e) => e.key === 'Enter' && startEditAt('footHeight', e)}
+        role="button"
+        tabindex="0">{$t('editor.footHeight', { h: fmtNum(profile.foot.junction.y, 1) })}</tspan
+      >
     </text>
     {#if showStack && stackDy > 0}
       <text class="dim-label" x={profile.rim.r + 4} y={-profile.rim.y - stackDy / 2} font-size={fontSize * 0.9}>
@@ -543,7 +589,8 @@
     fill: var(--dim);
     font-family: inherit;
   }
-  .dim-label.editable {
+  .dim-label.editable,
+  .dim-label tspan.editable {
     cursor: text;
     text-decoration: underline dotted;
   }
