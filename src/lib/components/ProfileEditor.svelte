@@ -5,7 +5,7 @@
   import {
     crossSection,
     FILL_GAP_DEFAULT,
-    FILL_GAP_MAX,
+    maxFillGap,
     filledContour,
     nearestOnWall,
     normalizeProfile,
@@ -179,7 +179,7 @@
         break;
       }
       case 'fill': {
-        p.fillGap = Math.min(FILL_GAP_MAX, Math.max(0, snap(p.rim.y - pos.y)));
+        p.fillGap = Math.min(maxFillGap(p), Math.max(0, snap(p.rim.y - pos.y)));
         break;
       }
       case 'junction': {
@@ -408,7 +408,7 @@
         role="slider"
         tabindex="-1"
         aria-valuemin={0}
-        aria-valuemax={FILL_GAP_MAX}
+        aria-valuemax={maxFillGap(profile)}
         aria-valuenow={fillGap}
         aria-label={$t('editor.fillLine')}
       ><title>{$t('editor.fillLine')}</title></line>

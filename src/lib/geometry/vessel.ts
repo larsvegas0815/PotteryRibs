@@ -1,6 +1,6 @@
-import { FILL_GAP_DEFAULT, FILL_GAP_MAX, type Profile, type Pt } from './types';
+import { FILL_GAP_DEFAULT, type Profile, type Pt } from './types';
 import { offsetPolyline, removeLoops, revolvedVolume, lerp } from './polygon';
-import { baseHeight, outerContour, wallPolyline, wetProfile } from './profile';
+import { baseHeight, maxFillGap, outerContour, wallPolyline, wetProfile } from './profile';
 
 /** Height of the inside floor: the base is as thick as the wall above the highest part of the underside. */
 export function floorHeight(p: Profile): number {
@@ -126,7 +126,7 @@ export function stackOffset(p: Profile, samples = 300): number {
 
 /** Height the capacity is computed to: the fill gap below the rim. */
 export function fillLevel(p: Profile): number {
-  return p.rim.y - Math.min(Math.max(p.fillGap ?? FILL_GAP_DEFAULT, 0), FILL_GAP_MAX);
+  return p.rim.y - Math.min(Math.max(p.fillGap ?? FILL_GAP_DEFAULT, 0), maxFillGap(p));
 }
 
 /**

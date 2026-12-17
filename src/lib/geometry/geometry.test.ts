@@ -148,8 +148,8 @@ describe('vessel', () => {
   it('measures the capacity of a cylinder', () => {
     // inside: radius 45, from the 5 mm floor up to 100 mm
     expect(capacityMl({ ...cylinder(50, 100), fillGap: 0 })).toBeCloseTo((Math.PI * 45 * 45 * 95) / 1000, 1);
-    // default: filled to 15 mm below the rim
-    expect(capacityMl(cylinder(50, 100))).toBeCloseTo((Math.PI * 45 * 45 * 80) / 1000, 1);
+    // default: filled to 10 mm below the rim
+    expect(capacityMl(cylinder(50, 100))).toBeCloseTo((Math.PI * 45 * 45 * 85) / 1000, 1);
     // the gap is limited to 0–30 mm
     expect(capacityMl({ ...cylinder(50, 100), fillGap: 99 })).toBeCloseTo((Math.PI * 45 * 45 * 65) / 1000, 1);
   });
@@ -158,7 +158,10 @@ describe('vessel', () => {
     const c = filledContour({ ...cylinder(50, 100), fillGap: 20 });
     expect(c[c.length - 1].y).toBeCloseTo(80, 6);
     expect(c[c.length - 1].r).toBeCloseTo(45, 1);
-    expect(filledContour({ ...cylinder(50, 20), fillGap: 30 })).toEqual([]);
+    // flat piece: the level stays 2 mm above the 5 mm floor
+    const flat = filledContour({ ...cylinder(50, 20), fillGap: 30 });
+    expect(flat[flat.length - 1].y).toBeCloseTo(7, 6);
+    expect(normalizeProfile({ ...cylinder(50, 20), fillGap: 30 }).fillGap).toBeCloseTo(13, 6);
   });
 
   it('puts the inner floor one wall thickness above the base', () => {

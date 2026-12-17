@@ -21,6 +21,24 @@ export function wetFactor(profile: Profile): number {
 
 /** Brings a profile into a consistent state: everything inside the vessel's bounds, rings inside each other. */
 export function normalizeProfile(p: Profile): Profile {
+  const n = normalizeShape(p);
+  n.fillGap = clamp(p.fillGap ?? FILL_GAP_DEFAULT, 0, maxFillGap(n));
+  return n;
+}
+
+/** Margin between the inside floor and the lowest fill level, mm. */
+const FILL_ABOVE_FLOOR = 2;
+
+/**
+ * Largest fill gap for this vessel: FILL_GAP_MAX, but the fill level stays a little above the
+ * inside floor (flat pieces), so the fill line can always be seen and grabbed.
+ */
+export function maxFillGap(p: Profile): number {
+  const floor = baseHeight(p) + p.wallThickness;
+  return clamp(p.rim.y - floor - FILL_ABOVE_FLOOR, 0, FILL_GAP_MAX);
+}
+
+function normalizeShape(p: Profile): Profile {
   const rim = node(p.rim, Math.max(5, p.rim.r), Math.max(5, p.rim.y));
   const jy = clamp(p.foot.junction.y, 0, rim.y - 1);
   const foot: Foot = { junction: node(p.foot.junction, Math.max(3, p.foot.junction.r), jy) };
@@ -35,7 +53,6 @@ export function normalizeProfile(p: Profile): Profile {
     foot,
     wallThickness: clamp(p.wallThickness, 1, 30),
     shrinkage: clamp(p.shrinkage, 0, 30),
-    fillGap: clamp(p.fillGap ?? FILL_GAP_DEFAULT, 0, FILL_GAP_MAX),
   };
 }
 

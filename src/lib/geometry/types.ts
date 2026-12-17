@@ -42,7 +42,7 @@ export interface Profile {
   fillGap?: number;
 }
 
-export const FILL_GAP_DEFAULT = 15;
+export const FILL_GAP_DEFAULT = 10;
 export const FILL_GAP_MAX = 30;
 
 export type RibBevel = 'none' | 'right' | 'left';
