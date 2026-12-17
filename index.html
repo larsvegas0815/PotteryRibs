@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="de" data-lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PotteryRibs</title>
+  <meta name="description" content="Gefäßformen zeichnen und passende Drehschienen zum 3D-Drucken oder Lasern erzeugen. Desktop-App für macOS, Open Source." />
+  <link rel="icon" href="favicon.png" />
+  <link rel="stylesheet" href="style.css" />
+  <script>
+    // language: saved choice, otherwise the browser's; German or English
+    (function () {
+      var l = localStorage.getItem('lang') || ((navigator.language || 'de').slice(0, 2) === 'de' ? 'de' : 'en');
+      document.documentElement.setAttribute('data-lang', l);
+      document.documentElement.lang = l;
+    })();
+  </script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg class="logo" viewBox="200 220 650 590" aria-hidden="true">
+        <path d="M 262 300 L 610 300 C 652 500 664 668 556 734 L 556 774 L 316 774 L 316 734 C 208 668 220 500 262 300 Z" fill="#c8794a" />
+        <ellipse cx="436" cy="300" rx="174" ry="30" fill="#9c5430" />
+        <path d="M 632 232 L 806 232 Q 834 232 834 260 L 834 766 Q 834 794 806 794 L 578 794 L 578 742 C 690 672 676 500 632 300 Z" fill="#2f6f8f" />
+        <circle cx="768" cy="308" r="30" fill="#f6f3ef" />
+      </svg>
+      <span>PotteryRibs</span>
+    </div>
+    <div class="lang" role="group" aria-label="Sprache / Language">
+      <button data-set-lang="de">DE</button>
+      <button data-set-lang="en">EN</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="intro">
+      <h1 lang="de">Gefäßformen zeichnen und passende Drehschienen erzeugen</h1>
+      <h1 lang="en">Design vessel profiles and make matching throwing ribs</h1>
+      <p lang="de">
+        Eine Desktop-App für Töpferinnen und Töpfer an der Scheibe: Form in der Seitenansicht anlegen,
+        Fassungsvermögen und Tonmenge ablesen, Drehschiene als STL für den 3D-Drucker oder als SVG für den
+        Laser exportieren.
+      </p>
+      <p lang="en">
+        A desktop app for potters at the wheel: draw the form in a side view, read off capacity and the
+        amount of clay, export the rib as an STL for the 3D printer or as an SVG for the laser cutter.
+      </p>
+
+      <div class="download">
+        <a class="button" id="download-mac" href="https://github.com/larsvegas0815/PotteryRibs/releases/latest/download/PotteryRibs-mac.dmg">
+          <span lang="de">Download für macOS</span><span lang="en">Download for macOS</span>
+        </a>
+        <p class="small">
+          <span lang="de">Version 0.1 · Apple Silicon und Intel · Windows-Version folgt ·
+            <a href="https://github.com/larsvegas0815/PotteryRibs/releases">alle Versionen</a></span>
+          <span lang="en">Version 0.1 · Apple Silicon and Intel · Windows version to follow ·
+            <a href="https://github.com/larsvegas0815/PotteryRibs/releases">all releases</a></span>
+        </p>
+      </div>
+    </section>
+
+    <figure class="shot">
+      <img lang="de" src="img/editor-de.jpg" width="1394" height="868" alt="Editor mit der Seitenansicht einer Schale, 3D-Vorschau und Drehschiene" />
+      <img lang="en" src="img/editor-en.jpg" width="1394" height="868" alt="Editor with the side view of a bowl, 3D preview and rib" />
+    </figure>
+
+    <section>
+      <h2 lang="de">Was die App macht</h2>
+      <h2 lang="en">What it does</h2>
+      <ul lang="de">
+        <li>Profil zeichnen: Rand, Punkte auf der Wand mit Bézier-Anfassern, Fuß. Maße lassen sich anklicken und eintippen.</li>
+        <li>Fassungsvermögen, Tonmenge zum Abwiegen und Drehmaß im nassen Zustand (aus der Schwindung).</li>
+        <li>3D-Vorschau mit Glasur: matt, seidig oder glänzend, innen glasiert oder nicht.</li>
+        <li>Stapelbarkeit prüfen.</li>
+        <li>Drehschiene entlang der ganzen Außenkontur: STL mit Fase für Rechts- oder Linkshänder, optional Bat Locator und Loch zum Aufhängen, direkt an PrusaSlicer, Bambu Studio oder OrcaSlicer; SVG mit Beschriftung für den Laser.</li>
+        <li>Formen in Kollektionen ordnen. Eine Form kann in mehreren Kollektionen stehen.</li>
+        <li>Mehrere Datenbanken gleichzeitig öffnen und Kollektionen zwischen ihnen verschieben.</li>
+      </ul>
+      <ul lang="en">
+        <li>Draw the profile: rim, points on the wall with Bézier handles, foot. Dimensions can be clicked and typed.</li>
+        <li>Capacity, clay to weigh out and the thrown (wet) size from the shrinkage.</li>
+        <li>3D preview with glaze: matte, satin or gloss, inside glazed or not.</li>
+        <li>Check how the pieces stack.</li>
+        <li>Rib along the whole outer contour: STL with a bevel for right- or left-handed use, optional bat locator and hanging hole, sent straight to PrusaSlicer, Bambu Studio or OrcaSlicer; labelled SVG for the laser.</li>
+        <li>Collections; a form can be in several collections.</li>
+        <li>Several databases open at once; collections can be moved between them.</li>
+      </ul>
+    </section>
+
+    <figure class="shot small-shot">
+      <img lang="de" src="img/collection-de.jpg" width="1394" height="868" loading="lazy" alt="Kollektion mit sechs Formen" />
+      <img lang="en" src="img/collection-en.jpg" width="1394" height="868" loading="lazy" alt="Collection with six forms" />
+    </figure>
+
+    <section>
+      <h2 lang="de">Warum eine Desktop-App</h2>
+      <h2 lang="en">Why a desktop app</h2>
+      <p lang="de">
+        PotteryRibs gab es bisher als Web-Anwendung auf potteryribs.com. Ich habe mich entschieden, daraus eine
+        Desktop-App zu machen. Die Formen, die man darin anlegt, sind für produktive Töpferinnen und Töpfer ein
+        Betriebsgeheimnis. Sie gehören deshalb meiner Meinung nach nicht in eine Datenbank im Internet.
+      </p>
+      <p lang="de">
+        In der App liegen die Formen in einer Datei, die du selbst ablegst: auf deinem Rechner oder zum Beispiel
+        auf deinem NAS. Es gibt kein Konto und keinen Server.
+      </p>
+      <p lang="en">
+        PotteryRibs used to be a web application at potteryribs.com. I decided to turn it into a desktop app.
+        The forms you create in it are a trade secret for working potters, and in my view they do not belong in
+        a database on the internet.
+      </p>
+      <p lang="en">
+        In the app, your forms are kept in a file that you put where you like: on your computer or, for example,
+        on your NAS. There is no account and no server.
+      </p>
+    </section>
+
+    <section>
+      <h2>Open Source</h2>
+      <p lang="de">
+        Der Quellcode steht unter der GPL-3.0 auf
+        <a href="https://github.com/larsvegas0815/PotteryRibs">GitHub</a>. Fehler und Wünsche gerne als Issue.
+      </p>
+      <p lang="en">
+        The source code is on <a href="https://github.com/larsvegas0815/PotteryRibs">GitHub</a> under the GPL-3.0.
+        Bugs and wishes are welcome as issues.
+      </p>
+    </section>
+
+    <section id="donate">
+      <h2 lang="de">Spenden</h2>
+      <h2 lang="en">Donate</h2>
+      <p lang="de">PotteryRibs ist kostenlos. Wenn dir die App nützt, freue ich mich über eine Spende.</p>
+      <p lang="en">PotteryRibs is free. If it is useful to you, I am glad about a donation.</p>
+      <!-- PAYPAL_LINK: replace with the paypal.me link; the section stays hidden until then -->
+      <a class="button secondary" id="paypal" href="PAYPAL_LINK">
+        <span lang="de">Über PayPal spenden</span><span lang="en">Donate with PayPal</span>
+      </a>
+    </section>
+  </main>
+
+  <footer>
+    <span>PotteryRibs · GPL-3.0 · <a href="https://github.com/larsvegas0815/PotteryRibs">GitHub</a></span>
+  </footer>
+
+  <script>
+    document.querySelectorAll('[data-set-lang]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var l = b.getAttribute('data-set-lang');
+        localStorage.setItem('lang', l);
+        document.documentElement.setAttribute('data-lang', l);
+        document.documentElement.lang = l;
+      });
+    });
+    // no PayPal link yet: no donate section
+    if (document.getElementById('paypal').getAttribute('href') === 'PAYPAL_LINK') {
+      document.getElementById('donate').hidden = true;
+    }
+  </script>
+</body>
+</html>
