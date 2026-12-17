@@ -51,11 +51,20 @@
         <a class="button" id="download-mac" href="https://github.com/larsvegas0815/PotteryRibs/releases/latest/download/PotteryRibs-mac.dmg">
           <span lang="de">Download für macOS</span><span lang="en">Download for macOS</span>
         </a>
+        <a class="button secondary" id="download-win" href="https://github.com/larsvegas0815/PotteryRibs/releases/latest/download/PotteryRibs-Setup.exe">
+          <span lang="de">Download für Windows</span><span lang="en">Download for Windows</span>
+        </a>
         <p class="small">
-          <span lang="de">Version 0.1 · Apple Silicon und Intel · Windows-Version folgt ·
+          <span lang="de"><span class="version">Aktuelle Version</span> · macOS: Apple Silicon und Intel · Windows 10 und 11 (64 Bit) ·
             <a href="https://github.com/larsvegas0815/PotteryRibs/releases">alle Versionen</a></span>
-          <span lang="en">Version 0.1 · Apple Silicon and Intel · Windows version to follow ·
+          <span lang="en"><span class="version">Latest version</span> · macOS: Apple Silicon and Intel · Windows 10 and 11 (64-bit) ·
             <a href="https://github.com/larsvegas0815/PotteryRibs/releases">all releases</a></span>
+        </p>
+        <p class="small">
+          <span lang="de">Die App sieht beim Start nach, ob es eine neue Version gibt, und bietet das Update an.
+            Der Windows-Installer ist nicht signiert: Windows warnt beim ersten Start, unter „Weitere Informationen“ lässt er sich trotzdem ausführen.</span>
+          <span lang="en">At start the app checks for a new version and offers to update.
+            The Windows installer is not signed: Windows warns on first start; “More info” lets you run it anyway.</span>
         </p>
       </div>
     </section>
@@ -134,6 +143,22 @@
   </footer>
 
   <script>
+    // the visitor's system first
+    if (/Windows/.test(navigator.userAgent)) {
+      var mac = document.getElementById('download-mac'), win = document.getElementById('download-win');
+      mac.classList.add('secondary'); win.classList.remove('secondary');
+      mac.parentNode.insertBefore(win, mac);
+    }
+    // version number of the latest release
+    fetch('https://api.github.com/repos/larsvegas0815/PotteryRibs/releases/latest')
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (rel) {
+        if (!rel || !rel.tag_name) return;
+        document.querySelectorAll('.version').forEach(function (el) {
+          el.textContent = 'Version ' + rel.tag_name.replace(/^v/, '');
+        });
+      })
+      .catch(function () {});
     document.querySelectorAll('[data-set-lang]').forEach(function (b) {
       b.addEventListener('click', function () {
         var l = b.getAttribute('data-set-lang');
