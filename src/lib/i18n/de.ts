@@ -71,7 +71,7 @@ const de: Messages = {
   'glaze.color.clay': 'Unglasiert',
 
 
-  'rib.title': 'Rippe',
+  'rib.title': 'Drehschiene',
   'rib.bevel': 'Fase',
   'rib.bevel.none': 'Keine',
   'rib.bevel.right': 'Rechtshänder',
@@ -79,11 +79,12 @@ const de: Messages = {
   'rib.batLocator': 'Bat Locator',
   'rib.batDiameter': 'Bat-Durchmesser',
   'rib.thickness': 'Stärke',
-  'rib.size': 'Rippe {w} × {h} mm (Nassmaß)',
+  'rib.size': 'Drehschiene {w} × {h} mm (Nassmaß)',
   'rib.hole': 'Loch zum Aufhängen',
-  'rib.noRoomForHole': 'Die Rippe ist zu niedrig für das Loch.',
+  'rib.noRoomForHole': 'Die Drehschiene ist zu niedrig für das Loch.',
   'rib.batTooSmall': 'Der Bat ist kleiner als der Fuß: kein Bat Locator.',
 
+  'export.fileSuffix': 'drehschiene',
   'export.stl': '3D-Druck (STL)',
   'export.svg': 'Laser (SVG)',
   'export.saved': 'Gespeichert.',
@@ -131,6 +132,8 @@ const de: Messages = {
   'db.unavailableHint': 'Klicken, um es erneut zu versuchen (z. B. wenn das NAS verbunden ist).',
   'db.none': 'Keine Datenbank geöffnet.',
   'db.noneReachable': 'Keine der Datenbanken ist erreichbar. Ist das NAS verbunden? Ein Klick auf eine Datenbank in der Seitenleiste versucht es erneut.',
+  'db.connecting': 'verbinde …',
+  'db.connectingAll': 'Datenbanken werden geöffnet …',
   'db.new': 'Neue Datenbank …',
   'db.open': 'Datenbank öffnen …',
   'db.close': 'Datenbank schließen',

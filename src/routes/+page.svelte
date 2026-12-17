@@ -3,6 +3,7 @@
   // click, Shift/Cmd-click, a frame dragged over the grid; the selection can be moved, copied or
   // linked into another collection (menu or drag onto the sidebar) and deleted.
   import { onMount } from 'svelte';
+  import { listen } from '@tauri-apps/api/event';
   import { goto } from '$app/navigation';
   import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
   import { revealItemInDir } from '@tauri-apps/plugin-opener';
@@ -54,15 +55,28 @@
   );
   const others = $derived(collections.filter((c) => c.id !== selectedId));
 
-  onMount(async () => {
+  onMount(() => {
     let last: { db: number; id: number } | null = null;
     try {
       last = JSON.parse(sessionStorage.getItem('collection') ?? 'null');
     } catch {
       last = null;
     }
-    await loadDatabases(last?.db ?? 0, last?.id ?? null);
+    wanted = last;
+    // databases are opened in the background (a NAS can be slow); show them as they come
+    const unlisten = listen('databases-changed', () => {
+      const w = wanted;
+      if (w && databases.some((d) => d.id === w.db && d.available)) loadDatabases(w.db, w.id);
+      else loadDatabases();
+    });
+    loadDatabases(last?.db ?? 0, last?.id ?? null);
+    return () => {
+      unlisten.then((f) => f());
+    };
   });
+
+  /** the collection to show once its database is open (remembered across the editor) */
+  let wanted: { db: number; id: number } | null = null;
 
   /** Reloads the list of open databases and all their collections, then shows a collection. */
   async function loadDatabases(db = currentDb, select: number | null = selectedId) {
@@ -72,6 +86,7 @@
       for (const d of databases) if (d.available) all[d.id] = await api.listCollections(d.id);
       dbCollections = all;
       const usable = databases.filter((d) => d.available);
+      if (wanted && usable.some((d) => d.id === wanted!.db)) wanted = null;
       if (!usable.some((d) => d.id === db)) {
         db = usable[0]?.id ?? -1;
         select = null;
@@ -471,10 +486,8 @@
   }
 
   async function reconnect(d: Database) {
-    const ok = await run(() => api.reconnectDatabase(d.id));
-    if (ok === undefined) return;
-    error = null;
-    await loadDatabases(currentDb === -1 ? d.id : currentDb);
+    await run(() => api.reconnectDatabase(d.id));
+    await loadDatabases();
   }
 
   async function revealDatabase(d: Database) {
@@ -560,6 +573,12 @@
               </svg>
               <span class="db-name">{d.name}</span>
             </button>
+          {:else if d.connecting}
+            <div class="db-toggle" title={d.path}>
+              <span class="reconnect spinning" aria-hidden="true">↻</span>
+              <span class="db-name">{d.name}</span>
+              <span class="offline">{$t('db.connecting')}</span>
+            </div>
           {:else}
             <button class="db-toggle" onclick={() => reconnect(d)} title={`${d.path}\n${$t('db.unavailableHint')}`}>
               <span class="reconnect" aria-hidden="true">↻</span>
@@ -751,7 +770,15 @@
       </div>
     {:else if currentDb === -1}
       <div class="no-db">
-        <p>{$t(databases.length > 0 ? 'db.noneReachable' : 'db.none')}</p>
+        <p>
+          {$t(
+            databases.some((d) => d.connecting)
+              ? 'db.connectingAll'
+              : databases.length > 0
+                ? 'db.noneReachable'
+                : 'db.none',
+          )}
+        </p>
         <div class="no-db-actions">
           <button class="primary" onclick={openDatabase}>{$t('db.open')}</button>
           <button onclick={newDatabase}>{$t('db.new')}</button>
@@ -858,6 +885,14 @@
   .reconnect {
     font-size: 0.9rem;
     line-height: 1;
+  }
+  .reconnect.spinning {
+    animation: spin 1.2s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
   .offline {
     margin-left: auto;

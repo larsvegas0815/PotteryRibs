@@ -5,7 +5,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
-use tauri::{Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 // ---- open databases -------------------------------------------------------------
 //
@@ -14,12 +14,18 @@ use tauri::{Manager, State};
 // folder and opened again at the next start. A file that cannot be reached then (a NAS that is not
 // mounted yet) stays in the list, shown as unavailable, and can be connected later. The frontend
 // addresses the files by an id that is valid while the app runs.
+//
+// Files are opened on a background thread, never while the global lock is held: a NAS that does
+// not answer can block a file access for minutes, and the window must appear and stay usable.
+// When a file is ready (or failed) the frontend gets a `databases-changed` event.
 
 struct Entry {
     id: u32,
     path: PathBuf,
-    /// None: the file could not be opened (not reachable at the moment)
+    /// None: not open (yet)
     db: Option<Db>,
+    /// being opened on a background thread
+    connecting: bool,
 }
 
 struct Dbs {
@@ -45,7 +51,7 @@ impl Dbs {
             .find(|d| d.id == id)
             .ok_or_else(|| DbError::NotFound(format!("database {id}")))?;
         let path = e.path.display().to_string();
-        e.db.as_mut().ok_or(DbError::Invalid(format!("{path} is not reachable")))
+        e.db.as_mut().ok_or(DbError::Invalid(format!("{path} is not open")))
     }
 
     fn save_list(&self) {
@@ -57,9 +63,67 @@ impl Dbs {
         }
     }
 
+    /// Adds a file to the list (or finds it there), not opened yet. Returns its id.
+    fn add_pending(&mut self, path: &Path) -> u32 {
+        if let Some(e) = self.list.iter().find(|d| same_file(&d.path, path)) {
+            return e.id;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        self.list.push(Entry { id, path: path.to_path_buf(), db: None, connecting: false });
+        id
+    }
+
+    /// What a background thread needs to open the file with this id; marks it as connecting.
+    fn start_connect(&mut self, id: u32) -> Option<Opener> {
+        let main_path = self.main_path.clone();
+        let backups_root = self.backups_root.clone();
+        let e = self.list.iter_mut().find(|d| d.id == id && d.db.is_none() && !d.connecting)?;
+        e.connecting = true;
+        Some(Opener { id, path: e.path.clone(), main_path, backups_root })
+    }
+
+    /// Result of a background open; the file may have been closed in the meantime.
+    fn finish_connect(&mut self, id: u32, db: Option<Db>) {
+        if let Some(e) = self.list.iter_mut().find(|d| d.id == id) {
+            e.connecting = false;
+            e.db = db;
+        }
+    }
+
+    fn backup_dir_for(&self, path: &Path) -> PathBuf {
+        backup_dir_for(path, &self.main_path, &self.backups_root)
+    }
+}
+
+/// Backups of the app's own database go to backups/, those of other files to backups/<file name>/.
+fn backup_dir_for(path: &Path, main_path: &Path, backups_root: &Path) -> PathBuf {
+    if same_file(path, main_path) {
+        return backups_root.to_path_buf();
+    }
+    let stem: String = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "database".into())
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    backups_root.join(stem)
+}
+
+/// Everything needed to open one file away from the lock.
+struct Opener {
+    id: u32,
+    path: PathBuf,
+    main_path: PathBuf,
+    backups_root: PathBuf,
+}
+
+impl Opener {
     /// Opens the file. Files on a network share (NAS) are used with a rollback journal: SQLite's
     /// write-ahead log needs shared memory, which network file systems do not offer reliably.
-    fn connect(&self, path: &Path) -> CmdResult<Db> {
+    fn open(&self) -> CmdResult<Db> {
+        let path = &self.path;
         let local = same_file(path, &self.main_path);
         if !local {
             if !path.exists() {
@@ -68,60 +132,32 @@ impl Dbs {
             Db::check_file(path)?;
         }
         let db = Db::open(path, local)?;
-        if let Err(e) = db.auto_backup(&self.backup_dir_for(path), 14) {
+        if let Err(e) = db.auto_backup(&backup_dir_for(path, &self.main_path, &self.backups_root), 14) {
             eprintln!("automatic backup of {} failed: {e}", path.display());
         }
         Ok(db)
     }
+}
 
-    /// Adds a file to the list (or finds it there) and tries to open it. Returns its id.
-    fn add(&mut self, path: &Path) -> u32 {
-        if let Some(e) = self.list.iter().find(|d| same_file(&d.path, path)) {
-            return e.id;
-        }
-        let id = self.next_id;
-        self.next_id += 1;
-        let db = match self.connect(path) {
-            Ok(db) => Some(db),
-            Err(e) => {
-                eprintln!("could not open {}: {e}", path.display());
-                None
-            }
-        };
-        self.list.push(Entry { id, path: path.to_path_buf(), db });
-        id
+/// Opens the files on a background thread, one after the other, and tells the frontend after each.
+fn connect_in_background(app: AppHandle, openers: Vec<Opener>) {
+    if openers.is_empty() {
+        return;
     }
-
-    /// Opens a file that is in the list but was not reachable.
-    fn reconnect(&mut self, id: u32) -> CmdResult<()> {
-        let path = self
-            .list
-            .iter()
-            .find(|d| d.id == id)
-            .ok_or_else(|| DbError::NotFound(format!("database {id}")))?
-            .path
-            .clone();
-        let db = self.connect(&path)?;
-        if let Some(e) = self.list.iter_mut().find(|d| d.id == id) {
-            e.db = Some(db);
+    std::thread::spawn(move || {
+        for o in openers {
+            let db = match o.open() {
+                Ok(db) => Some(db),
+                Err(e) => {
+                    eprintln!("could not open {}: {e}", o.path.display());
+                    None
+                }
+            };
+            let state = app.state::<Mutex<Dbs>>();
+            state.lock().expect("database mutex poisoned").finish_connect(o.id, db);
+            let _ = app.emit("databases-changed", ());
         }
-        Ok(())
-    }
-
-    /// Backups of the app's own database go to backups/, those of other files to backups/<file name>/.
-    fn backup_dir_for(&self, path: &Path) -> PathBuf {
-        if same_file(path, &self.main_path) {
-            return self.backups_root.clone();
-        }
-        let stem: String = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "database".into())
-            .chars()
-            .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
-            .collect();
-        self.backups_root.join(stem)
-    }
+    });
 }
 
 type DbState<'a> = State<'a, Mutex<Dbs>>;
@@ -139,11 +175,13 @@ struct DatabaseInfo {
     path: String,
     /// file name without extension ("PotteryRibs" for the app's own database)
     name: String,
-    /// false: the file could not be opened (not reachable at the moment)
+    /// false: not open (not reachable, or still connecting)
     available: bool,
+    /// being opened right now
+    connecting: bool,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_databases(state: DbState) -> Vec<DatabaseInfo> {
     let dbs = state.lock().expect("database mutex poisoned");
     dbs.list
@@ -157,12 +195,13 @@ fn list_databases(state: DbState) -> Vec<DatabaseInfo> {
                 d.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
             },
             available: d.db.is_some(),
+            connecting: d.connecting,
         })
         .collect()
 }
 
 /// Opens an existing database file, or creates a new one at `path`.
-#[tauri::command]
+#[tauri::command(async)]
 fn open_database(state: DbState, path: String, create: bool) -> CmdResult<u32> {
     let p = Path::new(&path);
     if create {
@@ -176,23 +215,36 @@ fn open_database(state: DbState, path: String, create: bool) -> CmdResult<u32> {
     } else {
         Db::check_file(p)?;
     }
-    let mut dbs = state.lock().expect("database mutex poisoned");
-    let id = dbs.add(p);
-    if dbs.list.iter().any(|d| d.id == id && d.db.is_none()) {
-        dbs.reconnect(id)?;
+    // the file is opened without holding the lock: other databases stay usable meanwhile
+    let (id, opener) = {
+        let mut dbs = state.lock().expect("database mutex poisoned");
+        let id = dbs.add_pending(p);
+        dbs.save_list();
+        (id, dbs.start_connect(id))
+    };
+    if let Some(o) = opener {
+        let result = o.open();
+        let mut dbs = state.lock().expect("database mutex poisoned");
+        match result {
+            Ok(db) => dbs.finish_connect(id, Some(db)),
+            Err(e) => {
+                dbs.finish_connect(id, None);
+                return Err(e);
+            }
+        }
     }
-    dbs.save_list();
     Ok(id)
 }
 
-/// Tries again to open a database that was not reachable.
-#[tauri::command]
-fn reconnect_database(state: DbState, id: u32) -> CmdResult<()> {
-    state.lock().expect("database mutex poisoned").reconnect(id)
+/// Tries again (in the background) to open a database that was not reachable.
+#[tauri::command(async)]
+fn reconnect_database(app: AppHandle, state: DbState, id: u32) {
+    let opener = state.lock().expect("database mutex poisoned").start_connect(id);
+    connect_in_background(app, opener.into_iter().collect());
 }
 
 /// Closes a database (any of them); the file stays where it is.
-#[tauri::command]
+#[tauri::command(async)]
 fn close_database(state: DbState, id: u32) -> CmdResult<()> {
     let mut dbs = state.lock().expect("database mutex poisoned");
     dbs.list.retain(|d| d.id != id);
@@ -213,12 +265,12 @@ fn read_settings(file: &Path) -> serde_json::Map<String, serde_json::Value> {
         .unwrap_or_default()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_setting(settings: State<Settings>, key: String) -> Option<String> {
     read_settings(&settings.0).get(&key).and_then(|v| v.as_str()).map(str::to_owned)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_setting(settings: State<Settings>, key: String, value: String) -> Result<(), String> {
     let mut all = read_settings(&settings.0);
     all.insert(key, serde_json::Value::String(value));
@@ -226,72 +278,72 @@ fn set_setting(settings: State<Settings>, key: String, value: String) -> Result<
     std::fs::write(&settings.0, json).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_collections(state: DbState, db: u32) -> CmdResult<Vec<Collection>> {
     with_db(&state, db, |d| d.list_collections())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn create_collection(state: DbState, db: u32, name: String) -> CmdResult<i64> {
     with_db(&state, db, |d| d.create_collection(&name))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn rename_collection(state: DbState, db: u32, id: i64, name: String) -> CmdResult<()> {
     with_db(&state, db, |d| d.rename_collection(id, &name))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_collection(state: DbState, db: u32, id: i64) -> CmdResult<()> {
     with_db(&state, db, |d| d.delete_collection(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn reorder_collection(state: DbState, db: u32, collection_id: i64, form_ids: Vec<i64>) -> CmdResult<()> {
     with_db(&state, db, |d| d.reorder_collection(collection_id, &form_ids))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_forms(state: DbState, db: u32, collection_id: Option<i64>) -> CmdResult<Vec<Form>> {
     with_db(&state, db, |d| d.list_forms(collection_id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_form(state: DbState, db: u32, id: i64) -> CmdResult<Form> {
     with_db(&state, db, |d| d.get_form(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn create_form(state: DbState, db: u32, data: FormPatch, collection_ids: Vec<i64>) -> CmdResult<i64> {
     with_db(&state, db, |d| d.create_form(&data, &collection_ids))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn update_form(state: DbState, db: u32, id: i64, data: FormPatch) -> CmdResult<()> {
     with_db(&state, db, |d| d.update_form(id, &data))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn duplicate_form(state: DbState, db: u32, id: i64, name: String) -> CmdResult<i64> {
     with_db(&state, db, |d| d.duplicate_form(id, &name))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_form(state: DbState, db: u32, id: i64) -> CmdResult<()> {
     with_db(&state, db, |d| d.delete_form(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_form_collections(state: DbState, db: u32, id: i64, collection_ids: Vec<i64>) -> CmdResult<()> {
     with_db(&state, db, |d| d.set_form_collections(id, &collection_ids))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn assign_forms(state: DbState, db: u32, form_ids: Vec<i64>, target: i64, mode: String, from: Option<i64>) -> CmdResult<Vec<i64>> {
     with_db(&state, db, |d| d.assign_forms(&form_ids, target, &mode, from))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_forms(state: DbState, db: u32, ids: Vec<i64>) -> CmdResult<()> {
     with_db(&state, db, |d| d.delete_forms(&ids))
 }
@@ -300,7 +352,7 @@ fn delete_forms(state: DbState, db: u32, ids: Vec<i64>) -> CmdResult<()> {
 
 /// Copies a collection with its forms into another database (`move`: and deletes it in the source,
 /// with the forms that are in no other collection there). Returns the new collection's id.
-#[tauri::command]
+#[tauri::command(async)]
 fn transfer_collection(state: DbState, from: u32, collection_id: i64, to: u32, mode: String) -> CmdResult<i64> {
     if from == to {
         return Err(DbError::Invalid("same database".into()));
@@ -325,7 +377,7 @@ fn transfer_collection(state: DbState, from: u32, collection_id: i64, to: u32, m
 
 /// Copies forms into a collection of another database (`move`: and takes them out of the source
 /// collection; a form that is then in no collection any more is deleted there).
-#[tauri::command]
+#[tauri::command(async)]
 fn transfer_forms(
     state: DbState,
     from: u32,
@@ -353,13 +405,13 @@ fn transfer_forms(
 // ---- backup ---------------------------------------------------------------------
 
 /// Saves a copy of the database where the user chose.
-#[tauri::command]
+#[tauri::command(async)]
 fn backup_to(state: DbState, db: u32, path: String) -> CmdResult<()> {
     with_db(&state, db, |d| d.backup_to(Path::new(&path)))
 }
 
 /// Replaces all data with a backup. The current data is saved to the backup folder first.
-#[tauri::command]
+#[tauri::command(async)]
 fn restore_from(state: DbState, db: u32, path: String) -> Result<String, String> {
     let mut dbs = state.lock().expect("database mutex poisoned");
     let dir = {
@@ -375,7 +427,7 @@ fn restore_from(state: DbState, db: u32, path: String) -> Result<String, String>
 }
 
 /// Folder with the automatic backups of a database (to show it in Finder / Explorer).
-#[tauri::command]
+#[tauri::command(async)]
 fn backup_folder(state: DbState, db: u32) -> Result<String, String> {
     let dbs = state.lock().expect("database mutex poisoned");
     let d = dbs.list.iter().find(|d| d.id == db).ok_or("database not open")?;
@@ -430,7 +482,7 @@ fn slicer_path(id: &str) -> Option<PathBuf> {
 }
 
 /// The slicers that are installed on this computer.
-#[tauri::command]
+#[tauri::command(async)]
 fn installed_slicers() -> Vec<Slicer> {
     SLICERS
         .iter()
@@ -440,7 +492,7 @@ fn installed_slicers() -> Vec<Slicer> {
 }
 
 /// Writes the STL to a temporary folder and opens it in the slicer.
-#[tauri::command]
+#[tauri::command(async)]
 fn open_in_slicer(app: tauri::AppHandle, slicer: String, file_name: String, data: Vec<u8>) -> Result<(), String> {
     let exe = slicer_path(&slicer).ok_or_else(|| format!("{slicer} is not installed"))?;
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("slicer");
@@ -466,7 +518,7 @@ fn open_in_slicer(app: tauri::AppHandle, slicer: String, file_name: String, data
 }
 
 /// Writes an exported file (STL, SVG) to a path the user picked in the save dialog.
-#[tauri::command]
+#[tauri::command(async)]
 fn save_export(path: String, data: Vec<u8>) -> Result<(), String> {
     std::fs::write(&path, data).map_err(|e| format!("{path}: {e}"))
 }
@@ -502,9 +554,12 @@ pub fn run() {
                 v
             });
             for p in paths {
-                dbs.add(Path::new(&p));
+                dbs.add_pending(Path::new(&p));
             }
             dbs.save_list();
+            // opened in the background, so that the window shows even when a NAS does not answer
+            let ids: Vec<u32> = dbs.list.iter().map(|d| d.id).collect();
+            let openers: Vec<Opener> = ids.into_iter().filter_map(|id| dbs.start_connect(id)).collect();
 
             // the language used to be kept in the app's own database
             let settings = config.join("settings.json");
@@ -517,6 +572,7 @@ pub fn run() {
             }
             app.manage(Settings(settings));
             app.manage(Mutex::new(dbs));
+            connect_in_background(app.handle().clone(), openers);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

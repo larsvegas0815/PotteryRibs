@@ -39,8 +39,10 @@ export interface Database {
   id: number;
   path: string;
   name: string;
-  /** false: the file could not be opened (e.g. the NAS is not connected) */
+  /** false: not open (not reachable, e.g. the NAS is not connected, or still connecting) */
   available: boolean;
+  /** being opened right now (in the background) */
+  connecting: boolean;
 }
 
 export type TransferMode = 'move' | 'copy';
@@ -50,7 +52,7 @@ export const api = {
   /** Opens an existing file, or with `create` makes a new, empty database there. */
   openDatabase: (path: string, create = false) => invoke<number>('open_database', { path, create }),
   closeDatabase: (id: number) => invoke<void>('close_database', { id }),
-  /** Tries again to open a database that was not reachable. */
+  /** Tries again, in the background, to open a database that was not reachable (event: databases-changed). */
   reconnectDatabase: (id: number) => invoke<void>('reconnect_database', { id }),
 
   listCollections: (db: number) => invoke<Collection[]>('list_collections', { db }),

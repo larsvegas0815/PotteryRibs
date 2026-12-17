@@ -212,7 +212,7 @@
   function stlData() {
     if (!doc || !rib || !form || !figures) return null;
     return {
-      name: `${fileBase(form.name, figures.diameter, figures.height)}-rib.stl`,
+      name: `${fileBase(form.name, figures.diameter, figures.height)}-${$t('export.fileSuffix')}.stl`,
       data: toBinaryStl(ribTriangles(rib, doc.rib.thickness, doc.rib.bevel), `PotteryRibs ${form.name}`),
     };
   }
@@ -232,7 +232,7 @@
   async function exportSvg() {
     if (!rib || !form || !figures) return;
     const svg = ribLaserSvg(rib, { labels });
-    if (await saveFile(`${fileBase(form.name, figures.diameter, figures.height)}-rib.svg`, svg, { name: 'SVG', ext: 'svg' }))
+    if (await saveFile(`${fileBase(form.name, figures.diameter, figures.height)}-${$t('export.fileSuffix')}.svg`, svg, { name: 'SVG', ext: 'svg' }))
       flash($t('export.saved'));
   }
 

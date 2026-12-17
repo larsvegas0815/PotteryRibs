@@ -81,6 +81,7 @@ const en = {
   'rib.noRoomForHole': 'The rib is too low for the hole.',
   'rib.batTooSmall': 'The bat is smaller than the foot: no bat locator.',
 
+  'export.fileSuffix': 'rib',
   'export.stl': '3D print (STL)',
   'export.svg': 'Laser (SVG)',
   'export.saved': 'Saved.',
@@ -128,6 +129,8 @@ const en = {
   'db.unavailableHint': 'Click to try again (e.g. once the NAS is connected).',
   'db.none': 'No database open.',
   'db.noneReachable': 'None of the databases can be reached. Is the NAS connected? Clicking a database in the sidebar tries again.',
+  'db.connecting': 'connecting …',
+  'db.connectingAll': 'Opening the databases …',
   'db.new': 'New database …',
   'db.open': 'Open database …',
   'db.close': 'Close database',
