@@ -1,4 +1,5 @@
 import type { RibShape, XY } from './rib';
+import type { Cubic } from './spline';
 import type { Triangles } from './ribMesh';
 
 /** Binary STL of a triangle soup. Normals are computed per facet. */
@@ -45,14 +46,17 @@ const CHAR_WIDTH = 0.6;
  * in mm. The wall is written as Bézier curves, so the cut is smooth at any size.
  */
 export function ribLaserSvg(shape: RibShape, options: LaserSvgOptions): string {
-  const minY = Math.min(...shape.outline.map((p) => p.y));
-  // the hanging ring sticks out above and behind the rib body
-  const maxY = Math.max(...shape.outline.map((p) => p.y));
-  const maxX = Math.max(...shape.outline.map((p) => p.x));
-  const W = maxX + 2 * SVG_MARGIN;
+  // the whole drawn curve counts: a waisted vessel's wall can run left of x = 0, and the hanging
+  // ring sticks out above and behind the rib body
+  const pts: XY[] = [...shape.outline, ...shape.wallCubics.flatMap((c) => sampleCubic(c))];
+  const minX = Math.min(0, ...pts.map((p) => p.x));
+  const maxX = Math.max(...pts.map((p) => p.x));
+  const minY = Math.min(...pts.map((p) => p.y));
+  const maxY = Math.max(...pts.map((p) => p.y));
+  const W = maxX - minX + 2 * SVG_MARGIN;
   const H = maxY - minY + 2 * SVG_MARGIN;
   // rib y points up, SVG y points down
-  const tx = (x: number) => fmt(x + SVG_MARGIN);
+  const tx = (x: number) => fmt(x - minX + SVG_MARGIN);
   const ty = (y: number) => fmt(maxY - y + SVG_MARGIN);
   const pt = (p: XY) => `${tx(p.x)} ${ty(p.y)}`;
 
@@ -83,6 +87,17 @@ export function ribLaserSvg(shape: RibShape, options: LaserSvgOptions): string {
   </g>
 </svg>
 `;
+}
+
+/** Points along a cubic (as rib x/y), for the bounds of what the path draws. */
+function sampleCubic([a, b, c, d]: Cubic, n = 16): XY[] {
+  const out: XY[] = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, u = 1 - t;
+    const w = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
+    out.push({ x: w[0] * a.r + w[1] * b.r + w[2] * c.r + w[3] * d.r, y: w[0] * a.y + w[1] * b.y + w[2] * c.y + w[3] * d.y });
+  }
+  return out;
 }
 
 /**
