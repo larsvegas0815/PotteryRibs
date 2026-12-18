@@ -8,6 +8,7 @@
     maxFillGap,
     filledContour,
     handleBand,
+    handleInnerSize,
     handleCenterline,
     handleNodes,
     splitHandle,
@@ -34,8 +35,10 @@
     onchange: (p: Profile) => void;
     /** end of a gesture: record undo step and save */
     oncommit: () => void;
+    /** an earlier state drawn over the vessel for comparison, e.g. an exported rib version */
+    ghost?: { profile: Profile; label: string; part?: 'vessel' | 'handle' } | null;
   }
-  let { profile, readonly = false, onchange, oncommit }: Props = $props();
+  let { profile, readonly = false, onchange, oncommit, ghost = null }: Props = $props();
 
   type Target =
     | { kind: 'rim' }
@@ -64,14 +67,17 @@
   function fit(p: Profile) {
     const pts = outerContour(p, 12);
     if (p.handle?.enabled) pts.push(...handleBand(p, p.handle));
+    if (ghost) pts.push(...outerContour(ghost.profile, 12));
+    if (ghostHandle) pts.push(...ghostHandle);
     const maxR = Math.max(...pts.map((q) => q.r), 20);
-    const h = Math.max(p.rim.y, 20);
+    const h = Math.max(p.rim.y, ghost?.profile.rim.y ?? 0, 20);
     // room to drag the vessel bigger, and for the dimension lines
     const halfW = maxR * 1.25 + 28;
     // with the stacking view, part of the copies above and below
     const extra = showStack ? Math.min(stackOffset(p), h) * 0.6 : 0;
     const top = h * 1.15 + 24 + extra;
-    const bottom = 22 + extra;
+    // the handle's inside width is dimensioned in a second row below the foot
+    const bottom = (p.handle?.enabled ? 32 : 22) + extra;
     return { x: -halfW, y: -top, w: 2 * halfW, h: top + bottom };
   }
   let frozenView = $state<ReturnType<typeof fit> | null>(null);
@@ -94,6 +100,15 @@
   // ---- geometry for drawing ----
 
   const section = $derived(crossSection(profile, 24));
+  const ghostSection = $derived(ghost && ghost.part !== 'handle' ? crossSection(ghost.profile, 24) : null);
+  /** an earlier handle: its band in the side view */
+  const ghostHandle = $derived(
+    ghost?.part === 'handle' && ghost.profile.handle ? handleBand(ghost.profile, ghost.profile.handle) : null,
+  );
+  const ghostHandleLabel = $derived.by(() => {
+    if (!ghostHandle?.length) return null;
+    return ghostHandle.reduce((m, q) => (q.r > m.r ? q : m), ghostHandle[0]);
+  });
   const wall = $derived(wallPolyline(profile, 24));
   const silhouette = $derived([
     { r: 0, y: 0 },
@@ -106,6 +121,10 @@
   const stackDy = $derived(showStack ? stackOffset(profile) : 0);
   const handle = $derived(profile.handle?.enabled ? profile.handle : null);
   const handleShape = $derived(handle ? handleBand(profile, handle) : null);
+  /** clear inside of the handle, dimensioned below (width) and on the right (height) */
+  const inner = $derived(handle ? handleInnerSize(profile, handle) : null);
+  const innerDimY = 18;
+  const innerDimX = $derived(handleShape ? Math.max(...handleShape.map((q) => q.r)) + 8 : 0);
   const handleLine = $derived(handle ? handleCenterline(profile, handle) : null);
   const attachments = $derived(handle ? handleNodes(profile, handle) : null);
 
@@ -483,6 +502,20 @@
     {/if}
     <path d={pathOf(section)} fill="var(--clay-cut)" stroke="var(--clay-line)" stroke-width={1.5 * mmPerPx} />
 
+    {#if ghost && ghostSection}
+      <!-- the earlier state: outline only, over the vessel so that every difference shows -->
+      <g class="ghost">
+        <path d={pathOf(ghostSection)} stroke-width={1.6 * mmPerPx} stroke-dasharray="{5 * mmPerPx} {3 * mmPerPx}" />
+        <text x={ghost.profile.rim.r + 3 * mmPerPx} y={-ghost.profile.rim.y - 3 * mmPerPx} font-size={fontSize}>{ghost.label}</text>
+      </g>
+    {/if}
+    {#if ghost && ghostHandle && ghostHandleLabel}
+      <g class="ghost">
+        <path d={pathOf(ghostHandle)} stroke-width={1.6 * mmPerPx} stroke-dasharray="{5 * mmPerPx} {3 * mmPerPx}" />
+        <text x={ghostHandleLabel.r + 3 * mmPerPx} y={-ghostHandleLabel.y} font-size={fontSize}>{ghost.label}</text>
+      </g>
+    {/if}
+
     {#if fillLine}
       <path d={fillLine.d} class="fill-line" stroke-width={1.5 * mmPerPx} />
       {#if drag?.target.kind === 'fill'}
@@ -603,6 +636,30 @@
         tabindex="0">{$t('editor.footHeight', { h: fmtNum(profile.foot.junction.y, 1) })}</tspan
       >
     </text>
+    {#if inner}
+      <!-- inside of the handle: shown, not editable -->
+      {@const w = inner.widthAt}
+      <g class="dim" stroke="var(--dim)" stroke-width={mmPerPx}>
+        <line x1={w.wall.r} x2={w.inner.r} y1={innerDimY} y2={innerDimY} />
+        <line x1={w.wall.r} x2={w.wall.r} y1={innerDimY - 3} y2={innerDimY + 3} />
+        <line x1={w.inner.r} x2={w.inner.r} y1={innerDimY - 3} y2={innerDimY + 3} />
+        <line x1={innerDimX} x2={innerDimX} y1={-inner.bottom.y} y2={-inner.top.y} />
+        <line x1={innerDimX - 3} x2={innerDimX + 3} y1={-inner.top.y} y2={-inner.top.y} />
+        <line x1={innerDimX - 3} x2={innerDimX + 3} y1={-inner.bottom.y} y2={-inner.bottom.y} />
+      </g>
+      <text class="dim-label" x={(w.wall.r + w.inner.r) / 2} y={innerDimY + fontSize * 1.2} font-size={fontSize * 0.9} text-anchor="middle"
+        >{$t('editor.handleInner', { d: fmtNum(inner.width, 1) })}</text
+      >
+      <text
+        class="dim-label"
+        x={innerDimX + fontSize * 1.1}
+        y={-(inner.top.y + inner.bottom.y) / 2}
+        font-size={fontSize * 0.9}
+        text-anchor="middle"
+        transform="rotate(-90 {innerDimX + fontSize * 1.1} {-(inner.top.y + inner.bottom.y) / 2})"
+        >{$t('editor.handleInner', { d: fmtNum(inner.height, 1) })}</text
+      >
+    {/if}
     {#if showStack && stackDy > 0}
       <text class="dim-label" x={profile.rim.r + 4} y={-profile.rim.y - stackDy / 2} font-size={fontSize * 0.9}>
         {$t('editor.stackHeight', { h: fmtNum(stackDy, 1) })}
@@ -757,6 +814,7 @@
     --clay-side: #e9dccb;
     --clay-cut: #c99f78;
     --fill-line: #4f8fbf;
+    --ghost: #8a3fb5;
     --clay-line: #7d5a3c;
     --dim: #6f6458;
     --handle: #ffffff;
@@ -767,12 +825,20 @@
     height: 100%;
     display: block;
     outline: none;
+    touch-action: none;
+    user-select: none;
   }
   /* clicked shapes get keyboard focus; the browser's focus ring would frame them */
   svg :global(*:focus) {
     outline: none;
-    touch-action: none;
-    user-select: none;
+  }
+  .ghost path {
+    fill: none;
+    stroke: var(--ghost);
+  }
+  .ghost text {
+    fill: var(--ghost);
+    font-weight: 600;
   }
   .stack-copy {
     fill: none;

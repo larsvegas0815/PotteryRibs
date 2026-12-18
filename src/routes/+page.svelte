@@ -10,7 +10,8 @@
   import { api, STATUSES, type FormStatus, type AssignMode, type Collection, type Database, type StoredForm, type TransferMode } from '$lib/api';
   import { locale, t, type Locale } from '$lib/i18n';
   import { fmtNum } from '$lib/format';
-  import { parseProfile, defaultGlaze } from '$lib/formdoc';
+  import { parseProfile, parseRib, defaultGlaze } from '$lib/formdoc';
+  import { ribVersionState } from '$lib/geometry';
   import { confirmDestructive } from '$lib/dialogs';
   import { defaultProfile, defaultRibSettings } from '$lib/geometry';
   import Thumbnail from '$lib/components/Thumbnail.svelte';
@@ -51,7 +52,11 @@
   const shown = $derived(
     forms
       .filter((f) => f.name.toLowerCase().includes(filter.trim().toLowerCase()))
-      .map((f) => ({ form: f, profile: parseProfile(f.profile) })),
+      .map((f) => {
+        const profile = parseProfile(f.profile);
+        const exports = parseRib(f.rib).exports ?? [];
+        return { form: f, profile, version: exports.length ? ribVersionState(profile, exports) : null };
+      }),
   );
   const others = $derived(collections.filter((c) => c.id !== selectedId));
 
@@ -762,7 +767,7 @@
         aria-multiselectable="true"
         tabindex="-1"
       >
-        {#each shown as { form, profile } (form.id)}
+        {#each shown as { form, profile, version } (form.id)}
           <div
             class="card"
             class:selected={selection.has(form.id)}
@@ -785,6 +790,16 @@
             <div class="meta muted">
               <span>Ø {fmtNum(profile.rim.r * 2)} × {fmtNum(profile.rim.y)} mm</span>
               {#if form.collectionIds.length > 1}<span title={$t('select.link')}>⧉ {form.collectionIds.length}</span>{/if}
+              {#if version?.last}
+                <span
+                  class="rib-version"
+                  class:changed={version.changed}
+                  title={version.changed
+                    ? $t('version.changedShort', { last: version.last.version })
+                    : $t('version.exported', { v: version.last.version })}
+                  >v{version.last.version}{#if version.changed}&nbsp;●{/if}</span
+                >
+              {/if}
             </div>
           </div>
         {/each}
@@ -1184,6 +1199,14 @@
   }
   .small {
     font-size: 0.8rem;
+  }
+  .rib-version {
+    margin-left: auto;
+    font-size: 0.75rem;
+  }
+  .rib-version.changed {
+    color: #b06f00;
+    font-weight: 600;
   }
   .band {
     position: absolute;

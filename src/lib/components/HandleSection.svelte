@@ -11,8 +11,10 @@
     readonly?: boolean;
     onchange: (h: Handle) => void;
     oncommit: () => void;
+    /** an earlier cross-section drawn over this one for comparison */
+    ghost?: Handle | null;
   }
-  let { handle, readonly = false, onchange, oncommit }: Props = $props();
+  let { handle, readonly = false, onchange, oncommit, ghost = null }: Props = $props();
 
   let svg: SVGSVGElement;
   /** dragged point: index into freeHalf, and whether the mirrored copy on the left is held */
@@ -23,10 +25,12 @@
   const a = $derived(handle.width / 2);
   const b = $derived(handle.thickness / 2);
   const outline = $derived(sectionOutline(handle, 96));
-  const extentY = $derived(Math.max(...outline.map((q) => Math.abs(q.y)), b));
+  const ghostOutline = $derived(ghost ? sectionOutline(ghost, 96) : null);
+  const extentY = $derived(Math.max(...outline.map((q) => Math.abs(q.y)), ...(ghostOutline ?? []).map((q) => Math.abs(q.y)), b));
+  const extentX = $derived(Math.max(a, ...(ghostOutline ?? []).map((q) => Math.abs(q.x))));
   // wide view (about 2 : 1, as the box in the side panel), frozen while dragging so a point does not run away
   let frozen = $state<number | null>(null);
-  const half = $derived(frozen ?? Math.max(a * 1.25 + 9, (extentY * 1.3 + 7) / ASPECT));
+  const half = $derived(frozen ?? Math.max(extentX * 1.25 + 9, (extentY * 1.3 + 7) / ASPECT));
   const halfY = $derived(half * ASPECT);
   const px = $derived((2 * half) / 310);
   const d = $derived(outline.map((q, i) => `${i ? 'L' : 'M'}${q.x.toFixed(2)} ${(-q.y).toFixed(2)}`).join(' ') + ' Z');
@@ -145,6 +149,14 @@
   <text x="0" y={halfY - 0.6 * 10 * px} font-size={11 * px} text-anchor="middle" class="note">{$t('handle.towardsVessel')}</text>
 
   <path {d} class="section" stroke-width={1.5 * px} />
+  {#if ghostOutline}
+    <path
+      class="ghost"
+      d={ghostOutline.map((q, i) => `${i ? 'L' : 'M'}${q.x.toFixed(2)} ${(-q.y).toFixed(2)}`).join(' ') + ' Z'}
+      stroke-width={1.5 * px}
+      stroke-dasharray="{5 * px} {3 * px}"
+    />
+  {/if}
   {#if isFree}
     <line x1="0" x2="0" y1={-extentY - 3 * px} y2={halfY - 2.2 * 10 * px} class="axis" stroke-width={px} />
     <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -197,6 +209,11 @@
     border-radius: 8px;
     touch-action: none;
     user-select: none;
+  }
+  .ghost {
+    fill: none;
+    stroke: #8a3fb5;
+    pointer-events: none;
   }
   svg :global(*:focus) {
     outline: none;

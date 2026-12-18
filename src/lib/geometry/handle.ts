@@ -371,14 +371,14 @@ export function handleSweep(p: Profile, h: Handle, steps = 24, n = 48) {
 // ---- parts to make ----
 
 /**
- * Handle former, wet size: the area inside the handle between its inner side and the wall, a
- * plate the fresh strap is bent over. x/y as in the side view, moved to start at 0.
+ * The opening of the handle, in the side view: the handle's inner side between the two points
+ * where it leaves the wall, from the top attachment down. `start` and `end` lie on the wall.
  */
-export function formerOutline(wet: Profile, h: Handle): XY[] | null {
-  const wall = wallPolyline(wet, 32);
-  const R = (y: number) => outerRadiusAt(wet, y, wall);
+export function handleOpening(p: Profile, h: Handle): { inner: Pt[]; start: Pt; end: Pt } | null {
+  const wall = wallPolyline(p, 32);
+  const R = (y: number) => outerRadiusAt(p, y, wall);
   const { lo } = sectionRangeAtCentre(sectionOutline(h));
-  const inner = removeLoops(offsetPolyline(handleCenterline(wet, h, 32).slice().reverse(), () => -lo)).reverse();
+  const inner = removeLoops(offsetPolyline(handleCenterline(p, h, 32).slice().reverse(), () => -lo)).reverse();
   const outside = (q: Pt) => q.r > R(q.y) + 1e-6;
   const first = inner.findIndex(outside);
   let last = -1;
@@ -397,11 +397,45 @@ export function formerOutline(wet: Profile, h: Handle): XY[] | null {
   };
   const start = first > 0 ? crossing(inner[first - 1], inner[first]) : { r: R(inner[0].y), y: inner[0].y };
   const end = last < inner.length - 1 ? crossing(inner[last + 1], inner[last]) : { r: R(inner[last].y), y: inner[last].y };
-  // the side towards the vessel is a straight line between the attachments: the former lies on
-  // it on the table while the handle dries
-  const poly = dedupe([start, ...inner.slice(first, last + 1), end]);
+  return { inner: inner.slice(first, last + 1), start, end };
+}
+
+/**
+ * Clear inside size of the handle (the size of the vessel as drawn, dry or wet): `width` is the
+ * largest horizontal distance from the wall to the handle's inner side, `height` the opening from
+ * its lowest to its highest point. With the points the dimension lines start from.
+ */
+export function handleInnerSize(p: Profile, h: Handle) {
+  const o = handleOpening(p, h);
+  if (!o) return null;
+  const wall = wallPolyline(p, 32);
+  let width = 0, widthAt: { wall: Pt; inner: Pt } | null = null;
+  for (const q of o.inner) {
+    const w = q.r - outerRadiusAt(p, q.y, wall);
+    if (w > width) {
+      width = w;
+      widthAt = { wall: { r: q.r - w, y: q.y }, inner: q };
+    }
+  }
+  const all = [o.start, ...o.inner, o.end];
+  const top = all.reduce((m, q) => (q.y > m.y ? q : m), all[0]);
+  const bottom = all.reduce((m, q) => (q.y < m.y ? q : m), all[0]);
+  if (!widthAt || top.y - bottom.y < 1e-6) return null;
+  return { width, widthAt, height: top.y - bottom.y, top, bottom };
+}
+
+/**
+ * Handle former, wet size: the area inside the handle between its inner side and the wall, a
+ * plate the fresh strap is bent over. The side towards the vessel is a straight line between the
+ * attachments: the former lies on it on the table while the handle dries. Turned so that this side
+ * lies on the x axis, the former above it, moved to start at 0.
+ */
+export function formerOutline(wet: Profile, h: Handle): XY[] | null {
+  const o = handleOpening(wet, h);
+  if (!o) return null;
+  const { start, end } = o;
+  const poly = dedupe([start, ...o.inner, end]);
   if (poly.length < 3 || Math.abs(signedArea(poly)) < 10) return null;
-  // turned so that this flat side lies on the x axis, the former above it
   const ang = Math.atan2(start.y - end.y, start.r - end.r);
   const c = Math.cos(-ang), s = Math.sin(-ang);
   let pts = poly.map((q) => ({ x: (q.r - end.r) * c - (q.y - end.y) * s, y: (q.r - end.r) * s + (q.y - end.y) * c }));

@@ -115,6 +115,19 @@ pub struct FormPatch {
     pub notes: Option<String>,
 }
 
+/// The tool settings without the export history: a duplicate is a new form, its tools start at v1.
+/// Text that is not a JSON object is kept as it is.
+fn without_rib_versions(rib: &str) -> String {
+    match serde_json::from_str::<serde_json::Value>(rib) {
+        Ok(serde_json::Value::Object(mut m)) => {
+            m.remove("exports");
+            m.remove("handleExports");
+            serde_json::Value::Object(m).to_string()
+        }
+        _ => rib.to_string(),
+    }
+}
+
 pub struct Db {
     conn: Connection,
 }
@@ -304,7 +317,7 @@ impl Db {
             name: Some(name.to_string()),
             status: Some("draft".into()),
             profile: Some(src.profile),
-            rib: Some(src.rib),
+            rib: Some(without_rib_versions(&src.rib)),
             glaze: Some(src.glaze),
             notes: Some(src.notes),
         };
@@ -697,7 +710,12 @@ mod tests {
         let f = db.create_form(&named("Bowl"), &[c]).unwrap();
         db.update_form(
             f,
-            &FormPatch { profile: Some(r#"{"version":1}"#.into()), status: Some("production".into()), ..Default::default() },
+            &FormPatch {
+                profile: Some(r#"{"version":1}"#.into()),
+                rib: Some(r#"{"thickness":4,"exports":[{"version":1}],"handleExports":{"die":[]}}"#.into()),
+                status: Some("production".into()),
+                ..Default::default()
+            },
         )
         .unwrap();
         let form = db.get_form(f).unwrap();
@@ -710,6 +728,8 @@ mod tests {
         assert_eq!(copy.profile, form.profile);
         assert_eq!(copy.status, "draft");
         assert_eq!(copy.collection_ids, vec![c]);
+        // a duplicate is a new form: its rib starts again at v1
+        assert_eq!(copy.rib, r#"{"thickness":4}"#);
     }
 
     #[test]

@@ -93,6 +93,18 @@ export interface RibSettings {
   batLocator: { enabled: boolean; batDiameter: number };
   /** hole in the upper back corner, to hang the rib up */
   hole: boolean;
+  /** every rib export that gave a new version, oldest first (missing in older documents) */
+  exports?: ToolExport[];
+  /** the same for the handle former and the extruder die (kept here with the other tool exports) */
+  handleExports?: { former: ToolExport[]; die: ToolExport[] };
+}
+
+/** A tool version: when it was first exported and the form's shape at that time. */
+export interface ToolExport {
+  version: number;
+  /** ISO date and time */
+  date: string;
+  profile: Profile;
 }
 
 export type GlazeFinish = 'matte' | 'satin' | 'gloss';

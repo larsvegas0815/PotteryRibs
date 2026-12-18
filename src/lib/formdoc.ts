@@ -52,6 +52,11 @@ export function parseRib(json: string): RibSettings {
     batLocator: { ...defaultRibSettings().batLocator, ...r.batLocator },
     // forms from before the hanging hole get it too
     hole: r.hole ?? true,
+    exports: Array.isArray(r.exports) ? r.exports : [],
+    handleExports: {
+      former: Array.isArray(r.handleExports?.former) ? r.handleExports.former : [],
+      die: Array.isArray(r.handleExports?.die) ? r.handleExports.die : [],
+    },
   };
 }
 

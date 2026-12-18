@@ -29,6 +29,12 @@ import {
   type Profile,
   type RibSettings,
   type Handle,
+  recordExport,
+  handleInnerSize,
+  versionState,
+  hasTool,
+  ribVersionState,
+  sameContour,
   defaultHandle,
   dieTriangles,
   diePlate,
@@ -600,5 +606,137 @@ describe('handle, part 2', () => {
 
   it('leaves the bat locator off for new forms, ready for 150 mm bats', () => {
     expect(defaultRibSettings().batLocator).toEqual({ enabled: false, batDiameter: 150 });
+  });
+});
+
+describe('rib versions', () => {
+  const p = withHandles(defaultProfile());
+
+  it('starts at v1 and keeps the number while the contour stays', () => {
+    expect(ribVersionState(p, []).version).toBe(1);
+    const e1 = recordExport(p, []);
+    expect(e1.map((e) => e.version)).toEqual([1]);
+    expect(recordExport(p, e1)).toBe(e1);
+    expect(ribVersionState(p, e1)).toMatchObject({ version: 1, changed: false });
+  });
+
+  it('ignores what does not change the rib contour', () => {
+    const e1 = recordExport(p, []);
+    const same = normalizeProfile({ ...p, wallThickness: 6, fillGap: 20, handle: defaultHandle(p) });
+    expect(ribVersionState(same, e1).changed).toBe(false);
+    // a point added on the curve does not change its shape
+    const split = splitWall(p, 0, 0.4).profile;
+    expect(ribVersionState(split, e1).changed).toBe(false);
+  });
+
+  it('counts up when the contour or the shrinkage changes', () => {
+    const e1 = recordExport(p, []);
+    const wider = resizeProfile(p, p.rim.r + 1, p.rim.y);
+    expect(ribVersionState(wider, e1)).toMatchObject({ version: 2, changed: true });
+    expect(ribVersionState({ ...p, shrinkage: p.shrinkage + 1 }, e1).version).toBe(2);
+    const e2 = recordExport(wider, e1);
+    expect(e2.map((e) => e.version)).toEqual([1, 2]);
+    expect(e2[1].profile.handle).toBeUndefined();
+  });
+
+  it('goes back to the number of an earlier version with the same contour', () => {
+    const wider = resizeProfile(p, p.rim.r + 1, p.rim.y);
+    const e2 = recordExport(wider, recordExport(p, []));
+    const back = ribVersionState(p, e2);
+    expect(back).toMatchObject({ version: 1, changed: true });
+    expect(back.matches?.version).toBe(1);
+    const e3 = recordExport(p, e2);
+    expect(e3.map((e) => e.version)).toEqual([1, 2, 1]);
+    // a new shape after that gets the next free number
+    expect(ribVersionState(resizeProfile(p, p.rim.r + 2, p.rim.y), e3).version).toBe(3);
+  });
+
+  it('compares within a tenth of a millimetre', () => {
+    const nudged = resizeProfile(p, p.rim.r + 0.02, p.rim.y);
+    expect(sameContour(p, nudged)).toBe(true);
+    expect(sameContour(p, resizeProfile(p, p.rim.r + 0.5, p.rim.y))).toBe(false);
+  });
+});
+
+describe('handle tool versions', () => {
+  const base = defaultProfile();
+  const mug = (patch: Partial<Handle> = {}, p = base): Profile =>
+    normalizeProfile({ ...p, handle: { ...defaultHandle(p), ...patch } });
+
+  it('versions the former and the die separately', () => {
+    const p = mug();
+    const former = recordExport(p, [], 'former');
+    const die = recordExport(p, [], 'die');
+    // another cross-section shape of the same width: new die, same former
+    const square = mug({ section: 'rounded' });
+    expect(versionState(square, former, 'former').changed).toBe(false);
+    expect(versionState(square, die, 'die')).toMatchObject({ version: 2, changed: true });
+    // a wider strap: new die and new former (the strap must fit on it)
+    const wide = mug({ width: 24 });
+    expect(versionState(wide, former, 'former').changed).toBe(true);
+    expect(versionState(wide, die, 'die').changed).toBe(true);
+  });
+
+  it('counts a new handle curve for the former only', () => {
+    const p = mug();
+    const h = p.handle!;
+    const bent = normalizeProfile({ ...p, handle: { ...h, points: h.points.map((q) => ({ ...q, r: q.r + 4 })) } });
+    expect(versionState(bent, recordExport(p, [], 'former'), 'former').changed).toBe(true);
+    expect(versionState(bent, recordExport(p, [], 'die'), 'die').changed).toBe(false);
+  });
+
+  it('ignores the rib, the die plate and a wider vessel below the handle for the handle tools', () => {
+    const p = mug();
+    const plate = mug({ die: { shape: 'square', size: 80, height: 50, thickness: 8 } });
+    expect(versionState(plate, recordExport(p, [], 'die'), 'die').changed).toBe(false);
+    expect(versionState(plate, recordExport(p, [], 'former'), 'former').changed).toBe(false);
+    // a rib export keeps no handle; the handle does not change the rib
+    const e = recordExport(p, [], 'rib');
+    expect(e[0].profile.handle).toBeUndefined();
+    expect(versionState(mug({ width: 30 }), e, 'rib').changed).toBe(false);
+  });
+
+  it('knows when there is no handle tool', () => {
+    expect(hasTool(base, 'former')).toBe(false);
+    expect(hasTool(base, 'rib')).toBe(true);
+    expect(hasTool(mug(), 'die')).toBe(true);
+  });
+});
+
+describe('handle opening and former changes', () => {
+  const base = defaultProfile();
+  const mug = (patch: Partial<Handle> = {}, p = base): Profile =>
+    normalizeProfile({ ...p, handle: { ...defaultHandle(p), ...patch } });
+
+  it('measures the clear inside of the handle', () => {
+    const p = mug();
+    const s = handleInnerSize(p, p.handle!)!;
+    expect(s.width).toBeGreaterThan(10);
+    expect(s.height).toBeGreaterThan(20);
+    // a thicker strap leaves less room inside
+    const thick = mug({ thickness: 14 });
+    const t = handleInnerSize(thick, thick.handle!)!;
+    expect(t.width).toBeLessThan(s.width);
+    expect(t.height).toBeLessThan(s.height);
+  });
+
+  it('gives a new former version for a thicker strap and for a changed wall at the handle', () => {
+    const p = mug();
+    const e = recordExport(p, [], 'former');
+    expect(versionState(mug({ thickness: p.handle!.thickness + 2 }), e, 'former').changed).toBe(true);
+    // a fuller belly between the attachments moves the wall under the handle
+    const fuller = normalizeProfile({ ...p, wall: p.wall.map((q) => ({ ...q, r: q.r + 3 })) });
+    expect(versionState(fuller, e, 'former').changed).toBe(true);
+  });
+});
+
+describe('laser svg of a waisted vessel', () => {
+  it('keeps the whole curve inside the drawing', () => {
+    const p = defaultProfile();
+    // a narrow waist: the wall runs left of the rib's reference line
+    const waisted = normalizeProfile({ ...p, wall: p.wall.map((q) => ({ ...q, r: q.r * 0.6 })) });
+    const svg = ribLaserSvg(ribShape(waisted, defaultRibSettings()), { labels: [] });
+    const xs = [...svg.matchAll(/[CLM] (-?[\d.]+) (-?[\d.]+)/g)].map((m) => +m[1]);
+    expect(Math.min(...xs)).toBeGreaterThan(0);
   });
 });

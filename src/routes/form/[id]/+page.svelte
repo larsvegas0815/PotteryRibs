@@ -4,7 +4,7 @@
   import { goto } from '$app/navigation';
   import { api, STATUSES, type Collection, type FormStatus, type Slicer, type StoredForm } from '$lib/api';
   import { t } from '$lib/i18n';
-  import { fmtNum } from '$lib/format';
+  import { fmtDate, fmtNum } from '$lib/format';
   import { docFromStored, GLAZE_COLORS, History, type FormDoc } from '$lib/formdoc';
   import { fileBase, saveFile } from '$lib/files';
   import {
@@ -23,7 +23,13 @@
     wetProfile,
     type Handle,
     normalizeProfile,
+    recordExport,
     ribLaserSvg,
+    hasTool,
+    versionState,
+    type ToolExport,
+    type ToolKind,
+    type VersionState,
     ribShape,
     ribTriangles,
     toBinaryStl,
@@ -140,21 +146,22 @@
   }
 
   function undo() {
-    const s = history?.undo();
-    if (s && doc) {
-      Object.assign(doc, s);
-      historyTick++;
-      scheduleSave();
-    }
+    restore(history?.undo());
   }
 
   function redo() {
-    const s = history?.redo();
-    if (s && doc) {
-      Object.assign(doc, s);
-      historyTick++;
-      scheduleSave();
-    }
+    restore(history?.redo());
+  }
+
+  /** Back to an undo state. Exports stay: undoing an edit does not undo a rib made in between. */
+  function restore(s: FormDoc | null | undefined) {
+    if (!s || !doc) return;
+    const { exports, handleExports } = $state.snapshot(doc.rib);
+    Object.assign(doc, structuredClone(s));
+    doc.rib.exports = exports;
+    doc.rib.handleExports = handleExports;
+    historyTick++;
+    scheduleSave();
   }
 
   function onKey(e: KeyboardEvent) {
@@ -203,6 +210,73 @@
 
   const rib = $derived(doc ? ribShape(doc.profile, doc.rib) : null);
 
+  // ---- tool versions (rib, handle former, die) ----
+
+  const versions = $derived.by(() => {
+    if (!doc) return null;
+    const p = doc.profile;
+    const state = (kind: ToolKind) => (hasTool(p, kind) ? versionState(p, exportsOf(kind), kind) : null);
+    return { rib: state('rib')!, former: state('former'), die: state('die') };
+  });
+  const version = $derived(versions?.rib ?? null);
+
+  function exportsOf(kind: ToolKind): ToolExport[] {
+    if (!doc) return [];
+    return (kind === 'rib' ? doc.rib.exports : doc.rib.handleExports?.[kind]) ?? [];
+  }
+
+  /** The version drawn over the form for comparison. */
+  let compareWith = $state<{ kind: ToolKind; i: number } | null>(null);
+  const compared = $derived(compareWith ? exportsOf(compareWith.kind)[compareWith.i] : undefined);
+  const ghost = $derived.by(() => {
+    if (!compareWith || !compared || compareWith.kind === 'die') return null;
+    const label = compareWith.kind === 'rib' ? `v${compared.version}` : `${$t('version.tool.former')} v${compared.version}`;
+    return { profile: compared.profile, label, part: compareWith.kind === 'rib' ? ('vessel' as const) : ('handle' as const) };
+  });
+  const ghostSection = $derived(compareWith?.kind === 'die' && compared?.profile.handle ? compared.profile.handle : null);
+  const isCompared = (kind: ToolKind, i: number) => compareWith?.kind === kind && compareWith.i === i;
+
+  /** After exporting a tool: remember the shape, if it is a new version. */
+  function recordToolExport(kind: ToolKind) {
+    if (!doc || !hasTool(doc.profile, kind)) return;
+    const before = exportsOf(kind);
+    const after = recordExport($state.snapshot(doc.profile) as Profile, $state.snapshot(before) as ToolExport[], kind);
+    if (after.length === before.length) return;
+    if (kind === 'rib') doc.rib.exports = after;
+    else doc.rib.handleExports = { former: [], die: [], ...doc.rib.handleExports, [kind]: after };
+    scheduleSave();
+  }
+
+  /** Takes an exported version back: for the rib the vessel (handle and fill line stay), for the
+   *  former the handle (the die plate stays), for the die the cross-section. */
+  function restoreVersion(kind: ToolKind, i: number) {
+    const e = exportsOf(kind)[i];
+    if (!e || readonly) return;
+    const old = structuredClone($state.snapshot(e.profile)) as Profile;
+    edit((d) => {
+      if (kind === 'rib') {
+        const { handle, fillGap } = d.profile;
+        d.profile = { ...old, handle, fillGap };
+      } else if (old.handle && d.profile.handle) {
+        const h = d.profile.handle;
+        if (kind === 'former') d.profile.handle = { ...old.handle, enabled: true, die: h.die };
+        else {
+          const { section, width, thickness, curve, corner, freeHalf } = old.handle;
+          d.profile.handle = { ...h, section, width, thickness, curve, corner, freeHalf };
+        }
+      }
+    });
+    compareWith = null;
+  }
+
+  /** Name for files of a tool: mug_84x100-rib-v2 (the version the tool gets with this export). */
+  function toolFileBase(kind: ToolKind | 'section') {
+    const base = fileBase(form!.name, figures!.diameter, figures!.height);
+    const suffix = kind === 'rib' ? $t('export.fileSuffix') : $t(`handle.fileSuffix.${kind}`);
+    const v = versions?.[kind === 'section' ? 'die' : kind];
+    return `${base}-${suffix}${v ? `-v${v.version}` : ''}`;
+  }
+
   // ---- handle ----
 
   const handleFigures = $derived.by(() => {
@@ -235,8 +309,11 @@
   async function exportHandleSvg() {
     if (!doc || !form || !figures) return;
     const svg = sectionSvg(doc.profile);
-    const name = `${fileBase(form.name, figures.diameter, figures.height)}-${$t('handle.fileSuffix.section')}.svg`;
-    if (svg && (await saveFile(name, svg, { name: 'SVG', ext: 'svg' }))) flash($t('export.saved'), 'handle');
+    // the wet cross-section is the die's opening: it carries the die's version
+    if (svg && (await saveFile(`${toolFileBase('section')}.svg`, svg, { name: 'SVG', ext: 'svg' }))) {
+      recordToolExport('die');
+      flash($t('export.saved'), 'handle');
+    }
   }
 
   const labels = $derived.by(() => {
@@ -244,7 +321,7 @@
     const collection = collections.find((c) => form!.collectionIds.includes(c.id));
     return [
       collection?.name ?? '',
-      form.name,
+      version ? `${form.name} · v${version.version}` : form.name,
       `Ø ${fmtNum(figures.diameter, 1)} × ${fmtNum(figures.height, 1)} mm`,
       `${fmtNum(Math.round(figures.clay / 10) * 10)} g`,
     ];
@@ -259,7 +336,10 @@
   async function exportStl(kind: StlKind) {
     const stl = stlData(kind);
     if (!stl) return;
-    if (await saveFile(stl.name, stl.data, { name: 'STL', ext: 'stl' })) flash($t('export.saved'), where(kind));
+    if (await saveFile(stl.name, stl.data, { name: 'STL', ext: 'stl' })) {
+      recordToolExport(kind);
+      flash($t('export.saved'), where(kind));
+    }
   }
 
   const where = (kind: StlKind) => (kind === 'rib' ? 'rib' : 'handle');
@@ -267,11 +347,10 @@
   /** The STL of the rib, the handle former or the die plate, with its file name. */
   function stlData(kind: StlKind) {
     if (!doc || !rib || !form || !figures) return null;
-    const base = fileBase(form.name, figures.diameter, figures.height);
     const header = `PotteryRibs ${form.name}`;
     if (kind === 'rib') {
       return {
-        name: `${base}-${$t('export.fileSuffix')}.stl`,
+        name: `${toolFileBase('rib')}.stl`,
         data: toBinaryStl(ribTriangles(rib, doc.rib.thickness, doc.rib.bevel), header),
       };
     }
@@ -280,7 +359,7 @@
       flash($t('handle.noFormer'), 'handle');
       return null;
     }
-    return { name: `${base}-${$t(`handle.fileSuffix.${kind}`)}.stl`, data: toBinaryStl(tri, header) };
+    return { name: `${toolFileBase(kind)}.stl`, data: toBinaryStl(tri, header) };
   }
 
   async function sendToSlicer(kind: StlKind, s: Slicer) {
@@ -289,6 +368,7 @@
     if (!stl) return;
     try {
       await api.openInSlicer(s.id, stl.name, stl.data);
+      recordToolExport(kind);
       flash($t('export.opened', { name: s.name }), where(kind));
     } catch (e) {
       flash($t('common.error', { message: String(e) }), where(kind));
@@ -298,8 +378,10 @@
   async function exportSvg() {
     if (!rib || !form || !figures) return;
     const svg = ribLaserSvg(rib, { labels });
-    if (await saveFile(`${fileBase(form.name, figures.diameter, figures.height)}-${$t('export.fileSuffix')}.svg`, svg, { name: 'SVG', ext: 'svg' }))
+    if (await saveFile(`${toolFileBase('rib')}.svg`, svg, { name: 'SVG', ext: 'svg' })) {
+      recordToolExport('rib');
       flash($t('export.saved'));
+    }
   }
 
   function flash(text: string, at: 'rib' | 'handle' = 'rib') {
@@ -361,7 +443,7 @@
 
     <div class="main">
       <section class="canvas">
-        <ProfileEditor profile={doc.profile} {readonly} onchange={setProfile} oncommit={commit} />
+        <ProfileEditor profile={doc.profile} {readonly} {ghost} onchange={setProfile} oncommit={commit} />
       </section>
 
       <aside>
@@ -433,7 +515,7 @@
                 </button>
               {/each}
             </div>
-            <HandleSection handle={h} {readonly} onchange={setHandle} oncommit={commit} />
+            <HandleSection handle={h} {readonly} ghost={ghostSection} onchange={setHandle} oncommit={commit} />
             {@render numberRow($t('handle.width'), h.width, 3, 80, 0.5, (v) => (doc!.profile.handle!.width = v))}
             {@render numberRow($t('handle.thickness'), h.thickness, 2, 40, 0.5, (v) => (doc!.profile.handle!.thickness = v))}
             {#if h.section === 'rounded'}
@@ -489,12 +571,19 @@
               <button onclick={exportHandleSvg}>{$t('handle.export.section')}</button>
             </div>
             {#if message && messageAt === 'handle'}<p class="flash">{message}</p>{/if}
+            {#if versions}
+              {@render versionLine(versions.former, $t('version.tool.former'))}
+              {@render versionLine(versions.die, $t('version.tool.die'))}
+            {/if}
+            {@render versionList(['former', 'die'], 'version.historyHandle')}
           {/if}
         </details>
 
         <details open>
           <summary>{$t('rib.title')}</summary>
           <div class="rib-preview">{@html ribPreview}</div>
+          {#if version}{@render versionLine(version)}{/if}
+          {@render versionList(['rib'], 'version.history')}
           {#if rib.warnings.includes('batTooSmall')}
             <p class="warning">{$t('rib.batTooSmall')}</p>
           {/if}
@@ -554,6 +643,48 @@
     </div>
   </div>
 {/if}
+
+{#snippet versionLine(v: VersionState | null, tool: string | null = null)}
+  {#if v}
+    <p class="version" class:changed={v.changed && v.last}>
+      {#if tool}<b>{tool}:</b>{/if}
+      {#if !v.last}
+        {$t('version.none')}
+      {:else if !v.changed}
+        {$t('version.current', { v: v.version, date: fmtDate(v.last.date) })}
+      {:else if v.matches}
+        {$t('version.backTo', { last: v.last.version, v: v.version })}
+      {:else}
+        {$t('version.changed', { last: v.last.version, v: v.version })}
+      {/if}
+    </p>
+  {/if}
+{/snippet}
+
+{#snippet versionList(kinds: ToolKind[], title: 'version.history' | 'version.historyHandle')}
+  {@const items = kinds
+    .flatMap((kind) => exportsOf(kind).map((e, i) => ({ kind, e, i })))
+    .sort((x, y) => y.e.date.localeCompare(x.e.date))}
+  {#if items.length}
+    <details class="versions">
+      <summary>{$t(title, { n: items.length })}</summary>
+      <ul>
+        {#each items as { kind, e, i } (kind + i)}
+          <li class:active={isCompared(kind, i)}>
+            <span class="v">{kind === 'rib' ? '' : $t(`version.tool.${kind}`) + ' '}v{e.version}</span>
+            <span class="date" title={fmtDate(e.date)}>{fmtDate(e.date, false)}</span>
+            <button class="small" aria-pressed={isCompared(kind, i)} onclick={() => (compareWith = isCompared(kind, i) ? null : { kind, i })}>
+              {$t(isCompared(kind, i) ? 'version.hide' : 'version.compare')}
+            </button>
+            {#if !readonly && (kind === 'rib' || doc?.profile.handle?.enabled)}
+              <button class="small" onclick={() => restoreVersion(kind, i)} title={$t(`version.restoreHint.${kind}`)}>{$t('version.restore')}</button>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    </details>
+  {/if}
+{/snippet}
 
 {#snippet stlButton(kind: StlKind, label: string)}
   <div class="split">
@@ -845,6 +976,55 @@
   }
   .small {
     font-size: 0.82rem;
+  }
+  .version {
+    margin: 0.4rem 0 0.2rem;
+    font-size: 0.85rem;
+    color: #2f6f8f;
+  }
+  .version.changed {
+    color: #8a5a00;
+    font-weight: 600;
+  }
+  details.versions {
+    margin: 0 0 0.5rem;
+    border: none;
+    padding: 0;
+  }
+  details.versions summary {
+    font-size: 0.82rem;
+    font-weight: normal;
+    color: var(--muted, #6f6458);
+  }
+  .versions ul {
+    list-style: none;
+    margin: 0.3rem 0 0;
+    padding: 0;
+  }
+  .versions li {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.2rem 0.3rem;
+    font-size: 0.82rem;
+    border-radius: 5px;
+  }
+  .versions li.active {
+    background: #f1e6f7;
+  }
+  .versions .v {
+    font-weight: 600;
+    min-width: 2rem;
+  }
+  .versions .date {
+    flex: 1;
+    color: #6f6458;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .versions button {
+    padding: 0.1rem 0.45rem;
   }
   .subhead {
     margin: 0.8rem 0 0.2rem;
